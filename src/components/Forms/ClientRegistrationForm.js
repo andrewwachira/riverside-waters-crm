@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { createClientForm} from '@/actions/server';
 import useColorMode from '@/hooks/useColorMode';
 import toast from 'react-hot-toast';
+import { validateKenyanPhone } from '@/lib/utils/phone';
 
 function ClientRegistrationForm() {
 
@@ -37,7 +38,7 @@ function ClientRegistrationForm() {
                     setClientFormOpen(false);
                     toast.success("Client created successfully");
                 }else{
-                    toast.error(saveClient.error)
+                    toast.error(saveClient.error || saveClient.message || "Could not register the client")
                 }
             } catch (error) {
                 toast.error(error.message);
@@ -73,7 +74,7 @@ function ClientRegistrationForm() {
                         </div>
                         <div className="mb-4.5">
                             <label className="mb-3 block text-sm font-medium text-black dark:text-white">Phone Number<span className="text-meta-1">*</span></label>
-                            <input name="phoneNumber" {...register("phoneNumber",{required:{value: /^\d{10,10}$/,message:"Enter phone Number as per the format"}})} placeholder="0720-123-123 " className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="number"/>
+                            <input name="phoneNumber" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0720 123 123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="number"/>
                             {errors.phoneNumber && <div className='text-rose-500'>{errors?.phoneNumber?.message}</div>}
                         </div>
                         <div className='mb-4.5'>
@@ -94,7 +95,7 @@ function ClientRegistrationForm() {
                         </div>
                         <div className="mb-4.5">
                             <label className="mb-3 block text-sm font-medium text-black dark:text-white">Contact Person Phone Number</label>
-                            <input name="contactCell" {...register("contactCell")}  placeholder="0720-123-123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactCell && "border-danger"}`} type="tel"/>
+                            <input name="contactCell" {...register("contactCell",{validate:(v)=> !v || validateKenyanPhone(v)})}  placeholder="0720 123 123 (optional)" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactCell && "border-danger"}`} type="tel"/>
                             {errors.contactCell && <div className='text-rose-500'>{errors?.contactCell?.message}</div>}
                         </div>
                         <div className="mb-4.5">

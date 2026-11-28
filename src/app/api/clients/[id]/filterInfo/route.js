@@ -2,24 +2,30 @@ import { NextResponse as res ,} from "next/server";
 import Filter from "@/lib/db/models/Filter";
 import {auth } from "@/auth";
 import db from "@/lib/db";
+import mongoose from "mongoose";
 
+export const dynamic = "force-dynamic";
+
+// Returns the client's latest filter record (the one the edit-filter page edits)
 export async function GET(request,{params}) {
     //the request arguement above seems not being used, do not remove it as the function wont work.
     try {
         const clientId = params.id;
-        const {user} = await auth();
+        const user = (await auth())?.user;
         if(!user){
-            return {message:"This operation is only possible if you are logged in as an admin",status:403};
+            return res.json({status:401, error:"This operation is only possible if you are logged in as an admin"},{status:401});
+        }
+        if(!mongoose.Types.ObjectId.isValid(clientId)){
+            return res.json({status:404, error:"Client not found."});
         }
         await db.connect();
-        const filter = await Filter.find({clientId});
-        await db.disconnect();
-        if(!filter){
-            return res.json({status:404, error:"Filter information for client does not exist"});
-        }else{
-            return res.json({status:200, filter:filter[filter.length-1]});
+        // find() returns [] (never null) when there are no records, so check for "latest" directly
+        const latest = await Filter.findOne({clientId}).sort({createdAt:-1});
+        if(!latest){
+            return res.json({status:404, error:"This client has no filter information yet. Add it from the Filter Info Form first."});
         }
-        }catch (error) {
-            return res.json({status:500,error:error.message});
+        return res.json({status:200, filter:latest});
+    }catch (error) {
+        return res.json({status:500,error:error.message});
     }
 }

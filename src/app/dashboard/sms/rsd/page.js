@@ -3,29 +3,32 @@ import { useState } from "react";
 import DefaultLayout from "@/components/Layouts/DefaultLayout";
 import Breadcrumb from "@/components/Breadcrumbs/Breadcrumb";
 import toast from 'react-hot-toast';
+import { normalizeKenyanPhone } from '@/lib/utils/phone';
 import Image from "next/image";
 
 function RSD() {
    
-    const [client, setClient] = useState([]);
+    const [client, setClient] = useState("");
     const [message,setMessage] = useState("");
 
     const sendSMS = async (e) => {
         e.preventDefault();
         if(!client){
             toast.error("Client contact cannot be empty");
-        }else if(client.split("").length !== 10){
-            toast.error("Client contact should be 10 digits total. Use the format provided.")
-        }else if(Number.isNaN(Number(client))){
-            toast.error("Client contact should contain digits only, check your input");
+        }else if(!normalizeKenyanPhone(client)){
+            toast.error("Enter a valid Kenyan mobile number, e.g. 0712 345 678");
         }
         else if(!message){
             toast.error("Write down a message for the client selected");
         }
         else{
             try {
-                const res= await fetch("/api/sms/rsd",{method:'POST',body:JSON.stringify({client:"254".concat(Number(client)),message})});
+                const res= await fetch("/api/sms/rsd",{method:'POST',body:JSON.stringify({client:normalizeKenyanPhone(client),message})});
                 const data = await res.json();
+                if(!res.ok){
+                    toast.error(data.message || "The message could not be sent");
+                    return;
+                }
                 toast.success(data.message);
                 setClient("");
                 setMessage("");

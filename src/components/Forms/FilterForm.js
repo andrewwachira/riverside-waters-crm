@@ -8,6 +8,7 @@ import moment from 'moment';
 import { useQuery } from '@tanstack/react-query';
 import FullInstallation from '../FormElements/FilterElements/FullInstallation';
 import SelectiveInstallation from '../FormElements/FilterElements/SelectiveInstallation';
+import ClientSelect from '../FormElements/ClientSelect';
 
 function FilterForm() {
     const {colorMode} = useColorMode();
@@ -40,7 +41,13 @@ function FilterForm() {
             const fetchData = async () => {
                 setClientsLoading(true);
                 const clients = await getClients();
-                setClients(clients);
+                // getClients returns an object ({message} / {error}) instead of a list when it fails
+                if (Array.isArray(clients)) {
+                    setClients(clients);
+                } else {
+                    setClients([]);
+                    toast.error(clients?.message || clients?.error || "Failed to load clients", { id: "clients-load-error" });
+                }
                 setClientsLoading(false);
             }
             fetchData();
@@ -268,24 +275,23 @@ function FilterForm() {
             <form onSubmit={handleFilterInfo}  id="filter-change-form"className={`overflow-hidden transition-all duration-500 ease-in-out ${ filterFormOpen ? "max-h-[15000px] opacity-100" : "max-h-0 opacity-0" }`}>
                 <div className=" p-6.5">
                         <label className="mb-2.5 block text-black dark:text-white"> Client </label>
-                        <div className="relative z-20 bg-transparent dark:bg-form-input">
-                            <select  value={selectedClient ? JSON.stringify(selectedClient) : ""} onChange={(e)=>{setSelectedClient(e.target.value ? JSON.parse(e.target.value) : ""); clearWarning("selectClient");}} className="relative z-20 w-full appearance-none rounded border border-stroke bg-transparent px-5 py-3 outline-none transition focus:border-primary active:border-primary dark:border-form-strokedark dark:bg-form-input dark:focus:border-primary ">
-                                <option value="" disabled="" className="text-body dark:text-bodydark">Select Client</option>
-                                { clientsLoading ? 
-                                    <option value={0} disabled className="text-body dark:text-bodydark" >Loading Clients...</option>
-                                   : clients.length > 0 && clients.map(client => (
-                                        <option key={client._id} value={JSON.stringify(client)} className="text-body dark:text-bodydark" >{client.firstName + " " + client.lastName}</option>
-                                    ))
+                        <ClientSelect
+                            clients={clients}
+                            value={selectedClient}
+                            loading={clientsLoading}
+                            error={FormErrors.selectClient}
+                            onChange={(client)=>{
+                                if(client._id !== selectedClient?._id){
+                                    // A different client: drop the previous client's filter choices
+                                    setFilters([]);
+                                    setSelectionComplete(false);
+                                    setChangeCycle("");
+                                    setFilterDates([]);
                                 }
-                            </select>
-                            <span className="absolute right-4 top-1/2 z-30 -translate-y-1/2">
-                                <svg className="fill-current" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                    <g opacity="0.8">
-                                        <path fillRule="evenodd" clipRule="evenodd" d="M5.29289 8.29289C5.68342 7.90237 6.31658 7.90237 6.70711 8.29289L12 13.5858L17.2929 8.29289C17.6834 7.90237 18.3166 7.90237 18.7071 8.29289C19.0976 8.68342 19.0976 9.31658 18.7071 9.70711L12.7071 15.7071C12.3166 16.0976 11.6834 16.0976 11.2929 15.7071L5.29289 9.70711C4.90237 9.31658 4.90237 8.68342 5.29289 8.29289Z" fill=""></path>
-                                    </g>
-                                </svg>
-                            </span>
-                        </div>
+                                setSelectedClient(client);
+                                clearWarning("selectClient");
+                            }}
+                        />
                         {FormErrors.selectClient && (<div className="text-rose-500 text-sm mt-1">Please select a client</div>)}
                 </div>
                

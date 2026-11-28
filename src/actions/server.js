@@ -5,66 +5,97 @@ import Test from "@/lib/db/models/Test";
 import Client from "@/lib/db/models/Client";
 import bcryptjs from "bcryptjs";
 import { signIn,auth } from "@/auth";
-import CryptoJS from "crypto-js";
 import Filter from "@/lib/db/models/Filter";
 import System from "@/lib/db/models/System";
 import AdminActivity from "@/lib/db/models/AdminActivity";
+import Notification from "@/lib/db/models/Notification";
+import ProcessingQueue from "@/lib/db/models/ProcessingQueue";
 import moment from "moment";
+import { normalizeKenyanPhone } from "@/lib/utils/phone";
+import { sendEmail } from "@/lib/utils/notificationService";
+import crypto from "crypto";
+import mongoose from "mongoose";
+import { CredentialsSignin } from "@auth/core/errors";
 
 export async function createUser(name, email, phoneNumber,password) {
     try{
-        await db.connect();
-        const existsEmail =await  User.findOne({email});
-        const existsPhone = await User.findOne({phoneNumber:phoneNumber});
-        if(existsEmail){
-            await db.disconnect();
-            return {status: 422,message:"User with the provided email already exists. Go to login and sign in if you opened an account with us."};
-        }else if(existsPhone){
-            await db.disconnect();
-            return {status: 422,message:"User with the provided phone number already exists. Go to login and sign in if you opened an account with us."};
-        }else {
-            const newUser =  new User({
-                name,email,
-                password: bcryptjs.hashSync(password),
-                phoneNumber,
-                isSuperAdmin: false,
-                isSubAdmin:true,
-                isAuthenticated:false
-            });
-            await newUser.save();
-            await signIn("credentials",{
-                redirect:false,
-                email,
-                password
-            });
-            await db.disconnect();
-            return {message:"Account created Successfully",status:201};
+        // Validate on the server too: this action can be called without the sign-up form
+        const cleanName = String(name ?? "").trim();
+        const cleanEmail = String(email ?? "").trim().toLowerCase();
+        const cleanPhone = normalizeKenyanPhone(phoneNumber);
+        if(!cleanName){
+            return {status:422, message:"Name is required."};
         }
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)){
+            return {status:422, message:"Please enter a valid email address."};
+        }
+        if(!cleanPhone){
+            return {status:422, message:"Enter a valid Kenyan mobile number, e.g. 0712 345 678."};
+        }
+        if(typeof password !== "string" || password.length < 6){
+            return {status:422, message:"Password must be at least 6 characters."};
+        }
+
+        await db.connect();
+
+        // Enforce the admin limit from Settings here, not only by hiding the form
+        const [system, totalAdmins] = await Promise.all([
+            System.findOne({}).select("adminAccounts").lean(),
+            User.countDocuments(),
+        ]);
+        const adminLimit = system?.adminAccounts ?? 2; // 2 is the schema default
+        if(totalAdmins >= adminLimit){
+            return {status:403, message:"The maximum number of admin accounts has been reached. Ask the root admin to add an admin slot."};
+        }
+
+        const [existsEmail, existsPhone] = await Promise.all([
+            User.findOne({email:cleanEmail}).select("_id").lean(),
+            User.findOne({phoneNumber:cleanPhone}).select("_id").lean(),
+        ]);
+        if(existsEmail){
+            return {status: 422,message:"User with the provided email already exists. Go to login and sign in if you opened an account with us."};
+        }
+        if(existsPhone){
+            return {status: 422,message:"User with the provided phone number already exists. Go to login and sign in if you opened an account with us."};
+        }
+
+        await new User({
+            name:cleanName,
+            email:cleanEmail,
+            password: bcryptjs.hashSync(password),
+            phoneNumber:cleanPhone,
+            isSuperAdmin: false,
+            isSubAdmin:true,
+            isAuthenticated:false
+        }).save();
+
+        try {
+            await signIn("credentials",{ redirect:false, email:cleanEmail, password });
+        } catch (error) {
+            // The account exists; only the automatic sign-in failed
+            console.error("Auto sign-in after sign-up failed:", error);
+            return {status:201, signedIn:false, message:"Account created. Please sign in with your email and password."};
+        }
+        return {message:"Account created Successfully",status:201, signedIn:true};
     }catch(error){
         return {message:error.message,status:400};
     }
 }
 
-export const login = async (email,pass) => {
+export const login = async (email,password) => {
     try{
-        const password = CryptoJS.AES.decrypt(pass,"You bleed just to know you're alive").toString(CryptoJS.enc.Utf8);
-        const sess = await signIn("credentials",{email,password,redirect:false});
-        // const {user} = await auth();
-        // const activity = new AdminActivity({
-        //     name:"SYSTEM LOGIN",
-        //     activity : {
-        //         admin: user.name,
-        //         adminId: user._id,
-        //         action: `Logged in at ${new Date()}`
-        //     },
-        //     date:Date.now()
-        // })
-        // await activity.save();
+        await signIn("credentials",{email:String(email ?? "").trim().toLowerCase(),password,redirect:false});
         return {status:200};
     }catch(error){
-        return {message:error.message,status:500};
+        // Wrong email/password: authorize() throws a CredentialsSignin with a readable message
+        if(error instanceof CredentialsSignin || error?.type === "CredentialsSignin"){
+            return {status:401, message:error.message};
+        }
+        // Anything else (database down, misconfiguration) would surface as Auth.js's
+        // "CallbackRouteError. Read more at ..." text, so log it and show a plain message
+        console.error("Login failed:", error);
+        return {status:500, message:"Sign-in is temporarily unavailable. Please try again in a moment."};
     }
-    
 }
 export const getLoginDefaults = async () => {
     try {
@@ -76,30 +107,175 @@ export const getLoginDefaults = async () => {
         return ({status:500,error:error.message})
     }
 }
+const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // reset links are valid for 30 minutes
+const hashResetToken = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
+const escapeHtml = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// Same reply whether or not the email has an account, so this can't be used to discover admin emails
+const RESET_LINK_REPLY = "If an admin account uses that email, a password reset link has been sent to it. The link expires in 30 minutes.";
+
 export const sendResetLink = async (email) => {
     try{
-        
+        const cleanEmail = String(email ?? "").trim().toLowerCase();
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)){
+            return {status:422, message:"Please enter a valid email address."};
+        }
+        const baseUrl = process.env.AUTH_URL || process.env.NEXTAUTH_URL;
+        if(!baseUrl){
+            throw new Error("AUTH_URL / NEXTAUTH_URL is not set, so the reset link can't be built");
+        }
+
+        await db.connect();
+        const user = await User.findOne({email:cleanEmail});
+        if(!user){
+            return {status:200, message:RESET_LINK_REPLY};
+        }
+
+        // Only the hash is stored; the plain token exists only in the email
+        const token = crypto.randomBytes(32).toString("hex");
+        user.resetTokenHash = hashResetToken(token);
+        user.resetTokenExpires = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+        await user.save({validateModifiedOnly:true});
+
+        const link = new URL(`/accounts/reset-password?token=${token}`, baseUrl).toString();
+        await sendEmail(
+            user.email,
+            "Reset your Riverside Water admin password",
+            `<p>Hello ${escapeHtml(user.name)},</p>
+             <p>We received a request to reset the password for your Riverside Water admin account.</p>
+             <p><a href="${link}">Reset your password</a></p>
+             <p>This link expires in 30 minutes and can only be used once. If you didn't ask for this, you can ignore this email and your password will stay the same.</p>`
+        );
+        return {status:200, message:RESET_LINK_REPLY};
     }catch(error){
-        return {message:error.message,status:500};
+        console.error("sendResetLink failed:", error);
+        return {status:500, message:"We couldn't send the reset email right now. Please try again in a few minutes."};
     }
-    
+}
+
+export const resetPassword = async (token, password) => {
+    try{
+        if(!token){
+            return {status:400, message:"This reset link is invalid. Please request a new one."};
+        }
+        if(typeof password !== "string" || password.length < 6){
+            return {status:422, message:"Password must be at least 6 characters."};
+        }
+        await db.connect();
+        const user = await User.findOne({
+            resetTokenHash: hashResetToken(token),
+            resetTokenExpires: {$gt: new Date()},
+        });
+        if(!user){
+            return {status:400, message:"This reset link is invalid or has expired. Please request a new one."};
+        }
+
+        user.password = bcryptjs.hashSync(password);
+        user.resetTokenHash = undefined;      // the link works only once
+        user.resetTokenExpires = undefined;
+        await user.save({validateModifiedOnly:true});
+
+        await new AdminActivity({
+            name:"PASSWORD RESET",
+            activity:{
+                admin:user.name,
+                adminId:user._id,
+                action:`Reset password for ${user.email} using an emailed link`
+            },
+            date:Date.now()
+        }).save();
+
+        return {status:200, message:"Your password has been reset. You can now sign in with your new password."};
+    }catch(error){
+        console.error("resetPassword failed:", error);
+        return {status:500, message:"Something went wrong while resetting your password. Please try again."};
+    }
+}
+
+// ---------- shared client helpers ----------
+
+const NOT_SIGNED_IN_MSG = "This operation is only possible if you are logged in as an admin";
+// Server actions can be invoked from any page URL, so each one checks the session itself
+const notSignedIn = () => ({status:401, error:NOT_SIGNED_IN_MSG, message:NOT_SIGNED_IN_MSG});
+
+// Escape user text before using it inside a MongoDB $regex
+const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(String(id ?? ""));
+
+// One shape for every client sent to the browser. `contactPerson` and the flat
+// `contactName`/`contactCell` are both included because different pages read each.
+function serializeClient(client){
+    return {
+        _id: client._id.toString(),
+        createdAt: client.createdAt?.toDateString(),
+        updatedAt: client.updatedAt?.toDateString(),
+        firstName: client.firstName,
+        lastName: client.lastName,
+        phoneNumber: client.phoneNumber,
+        county: client.county,
+        residence: client.residence,
+        contactPerson: {
+            name: client.contactPerson?.name ?? "",
+            phoneNumber: client.contactPerson?.phoneNumber ?? "",
+        },
+        contactName: client.contactPerson?.name ?? "",
+        contactCell: client.contactPerson?.phoneNumber ?? "",
+        dateOfInstallation: client.dateOfInstallation ? new Date(client.dateOfInstallation).toISOString() : null,
+        isActive: client.isActive !== false,
+    };
+}
+
+// Trims and validates client form input. Phones are stored as 254XXXXXXXXX (the SMS gateway's format).
+function cleanClientInput({firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi}){
+    const trim = (v) => String(v ?? "").trim().replace(/\s+/g, " ");
+    const data = {
+        firstName: trim(firstName),
+        lastName: trim(lastName),
+        phoneNumber: normalizeKenyanPhone(phoneNumber),
+        county: trim(county),
+        residence: trim(residence),
+        contactName: trim(contactName),
+        contactCell: trim(contactCell),
+        dateOfInstallation: doi ? new Date(doi) : null,
+    };
+    if(!data.firstName || !data.lastName) return {error:"First and last name are required."};
+    if(!data.phoneNumber) return {error:"Enter a valid Kenyan mobile number for the client, e.g. 0712 345 678."};
+    if(!data.residence) return {error:"Residence is required."};
+    if(!data.dateOfInstallation || isNaN(data.dateOfInstallation)) return {error:"Date of installation is required."};
+    if(data.contactCell){
+        const cell = normalizeKenyanPhone(data.contactCell);
+        if(!cell) return {error:"Enter a valid Kenyan mobile number for the contact person, or leave it blank."};
+        data.contactCell = cell;
+    }
+    return {data};
+}
+
+// Phone numbers are unique per client; `exceptId` skips the client being edited
+async function phoneTakenByAnotherClient(phoneNumber, exceptId){
+    const local = "0" + phoneNumber.slice(3); // also match records not yet migrated to 254 format
+    const query = {phoneNumber:{$in:[phoneNumber, local]}};
+    if(exceptId) query._id = {$ne:exceptId};
+    return Client.findOne(query).select("firstName lastName").lean();
 }
 
 export const createClientForm = async (firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi) => {
     try {
-        const {user} = await auth();
-        if(!user){
-            return {message:"This operation is only possible if you are logged in as an admin",status:403}
-        }
+        const user = (await auth())?.user;
+        if(!user) return notSignedIn();
+        const {data, error} = cleanClientInput({firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi});
+        if(error) return {status:422, error};
         await db.connect()
+        const taken = await phoneTakenByAnotherClient(data.phoneNumber);
+        if(taken) return {status:422, error:`${taken.firstName} ${taken.lastName} is already registered with this phone number.`};
         const client = new Client({
-            firstName,lastName,phoneNumber,residence,county,
+            firstName:data.firstName,lastName:data.lastName,phoneNumber:data.phoneNumber,residence:data.residence,county:data.county || undefined,
             isActive:true,
             contactPerson:{
-                name:contactName,
-                phoneNumber:contactCell
+                name:data.contactName,
+                phoneNumber:data.contactCell
             },
-            dateOfInstallation:doi,
+            dateOfInstallation:data.dateOfInstallation,
         });
         await client.save();
         const activity = new AdminActivity({
@@ -107,26 +283,26 @@ export const createClientForm = async (firstName,lastName,phoneNumber,county,res
             activity : {
                 admin: user.name,
                 adminId: user._id,
-                action: `Registered ${firstName} ${lastName}`
+                action: `Registered ${data.firstName} ${data.lastName}`
             },
             date:Date.now()
         })
         await activity.save();
-        await db.disconnect();
         return {status:201};
     } catch (error) {
-        return {error:error.message};
+        return {status:500, error:error.message};
     }
 }
 
 export const getClients = async () => {
     try {
-        const {user} = await auth();
+        // auth() returns null when signed out, so don't destructure it directly
+        const user = (await auth())?.user;
         if(!user){
             return {message:"This operation is only possible if you are logged in as an admin",status:403};
         }
         await db.connect();
-        const clients = await Client.find({});
+        const clients = await Client.find({}).sort({firstName:1, lastName:1});
         const serClients = [];
         clients.forEach(client => {
             const serialized ={
@@ -152,7 +328,7 @@ export const getClients = async () => {
 
 export const saveFilterInfo = async ({clientId, clientName, u3, pc, ro, rc, changeCycle, changeCycleIndex, adminComments, filtersChanged, filterChangeHistory}) => {
     try {
-        const {user} = await auth();
+        const user = (await auth())?.user;
         if(!user){
             return {message:"This operation is only possible if you are logged in as an admin", status:403};
         }
@@ -232,12 +408,13 @@ export const saveFilterInfo = async ({clientId, clientName, u3, pc, ro, rc, chan
 }
 export const getFilterData = async (id) => {
     try {
-        const {user} = await auth();
+        const user = (await auth())?.user;
         if(!user){
             return {message:"This operation is only possible if you are logged in as an admin",status:403};
         }
         await db.connect();
-        const filterData = await Filter.find({clientId:id});
+        // Oldest first: callers treat the last entry as the latest change round
+        const filterData = await Filter.find({clientId:id}).sort({createdAt:1});
         const serialized = [];
         filterData.forEach(filter => {
             const serializedFilter = {
@@ -266,7 +443,7 @@ export const getFilterData = async (id) => {
 export const saveTestInfo = async (florideTest, otherTests,clientID,) => {
     console.log(florideTest,otherTests,clientID);   
     try {
-        const {user} = await auth();
+        const user = (await auth())?.user;
         if(!user){
             return {message:"This operation is only possible if you are logged in as an admin",status:403};
         }
@@ -300,29 +477,32 @@ export const saveTestInfo = async (florideTest, otherTests,clientID,) => {
 
 export const editClientData = async({clientId,firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi})=> {
     try {
-        const {user} = await auth();
-        if(!user){
-            return {message:"This operation is only possible if you are logged in as an admin",status:403};
-        }
-        console.log(doi);
+        const user = (await auth())?.user;
+        if(!user) return notSignedIn();
+        if(!isValidObjectId(clientId)) return {status:404, error:"Client not found."};
+        const {data, error} = cleanClientInput({firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi});
+        if(error) return {status:422, error};
         await db.connect();
         const client = await Client.findById(clientId);
-        await client.updateOne({
-            firstName:firstName,
-            lastName:lastName,
-            phoneNumber:phoneNumber,
-            county:county,
-            residence:residence,
-            "contactPerson.name":contactName,
-            "contactPerson.phoneNumber":contactCell,
-            dateOfInstallation:doi
+        if(!client) return {status:404, error:"Client not found. The account may have been deleted."};
+        const taken = await phoneTakenByAnotherClient(data.phoneNumber, client._id);
+        if(taken) return {status:422, error:`${taken.firstName} ${taken.lastName} is already registered with this phone number.`};
+        await Client.updateOne({_id:client._id},{
+            firstName:data.firstName,
+            lastName:data.lastName,
+            phoneNumber:data.phoneNumber,
+            county:data.county || client.county,
+            residence:data.residence,
+            "contactPerson.name":data.contactName,
+            "contactPerson.phoneNumber":data.contactCell,
+            dateOfInstallation:data.dateOfInstallation
         })
         const activity = new AdminActivity({
             name:"CLIENT INFO UPDATE",
             activity : {
                 admin: user.name,
                 adminId: user._id,
-                action: `Updated client info for ${firstName} ${lastName}`
+                action: `Updated client info for ${data.firstName} ${data.lastName}`
             },
             date:Date.now()
         })
@@ -336,15 +516,35 @@ export const editClientData = async({clientId,firstName,lastName,phoneNumber,cou
 
 export const editFilterData = async({clientId,filterId,u3_ChangeDate,ro_ChangeDate,pc_ChangeDate,rc_ChangeDate})=> {
     try {
-        const {user} = await auth();
-        if(!user){
-            return {message:"This operation is only possible if you are logged in as an admin",status:403};
-        }
+        const user = (await auth())?.user;
+        if(!user) return notSignedIn();
+        if(!isValidObjectId(filterId) || !isValidObjectId(clientId)) return {status:404, error:"Filter information not found."};
         await db.connect();
-        const filter = await Filter.findById(filterId);
-        const client = await Client.findById(clientId);
-        await filter.updateOne({
-            u3_ChangeDate,ro_ChangeDate,pc_ChangeDate,rc_ChangeDate,
+        const [filter, client] = await Promise.all([Filter.findById(filterId), Client.findById(clientId)]);
+        if(!filter || !client || String(filter.clientId) !== String(client._id)){
+            return {status:404, error:"Filter information not found for this client."};
+        }
+        const dates = {u3:u3_ChangeDate, ro:ro_ChangeDate, pc:pc_ChangeDate, rc:rc_ChangeDate};
+        for(const [name, value] of Object.entries(dates)){
+            if(!value || isNaN(new Date(value))) return {status:422, error:`Please choose a valid date for the ${name} filter.`};
+        }
+        // Keep each filter's status in line with its (new) date, otherwise a "Past Due"
+        // filter whose date was moved forward never gets reminders again
+        const today = new Date();
+        today.setHours(0,0,0,0);
+        const status = (filter.status || []).map((s) => {
+            const entry = {filterName:s.filterName, status:s.status};
+            const date = new Date(dates[s.filterName]);
+            if(entry.status === "Past Due" && date >= today) entry.status = "Active";
+            else if(entry.status === "Active" && date < today) entry.status = "Past Due";
+            return entry;
+        });
+        await Filter.updateOne({_id:filter._id},{
+            u3_ChangeDate:new Date(u3_ChangeDate),
+            ro_ChangeDate:new Date(ro_ChangeDate),
+            pc_ChangeDate:new Date(pc_ChangeDate),
+            rc_ChangeDate:new Date(rc_ChangeDate),
+            status,
         });
         const activity = new AdminActivity({
             name:"CLIENT EDIT FILTER INFO",
@@ -362,22 +562,35 @@ export const editFilterData = async({clientId,filterId,u3_ChangeDate,ro_ChangeDa
     }
 }
 
+// Loads the signed-in admin from the database and checks the root-admin flag there,
+// so these settings can't be changed by calling the actions directly.
+// Returns { admin } on success, or { error } to hand straight back to the caller.
+async function requireRootAdmin(){
+    const sessionUser = (await auth())?.user;
+    if(!sessionUser?._id){
+        return {error:{status:403, error:"This operation is only possible if you are logged in as an admin"}};
+    }
+    await db.connect();
+    const admin = await User.findById(sessionUser._id).select("name isSuperAdmin").lean();
+    if(!admin?.isSuperAdmin){
+        return {error:{status:403, error:"This operation is only privileged to the Root admin of the system"}};
+    }
+    return {admin};
+}
+
+const logAdminActivity = (admin, name, action) => new AdminActivity({
+    name,
+    activity:{ admin:admin.name, adminId:admin._id, action },
+    date:Date.now()
+}).save();
+
 export const setGoogleSignIn = async(choice)=> {
     try {
-        const {user}  = await auth();
-        await db.connect();
-        const system = await System.findOne();
-        await system.updateOne({googleSignIn:choice});
-        const activity = new AdminActivity({
-            name:"GOOGLE SIGN IN SETTINGS",
-            activity : {
-                admin: user.name,
-                adminId: user._id,
-                action: `Set google sign in as ${choice}`
-            },
-            date:Date.now()
-        })
-        await activity.save();
+        const {admin, error} = await requireRootAdmin();
+        if(error) return error;
+        const enabled = choice === true;
+        await System.updateOne({}, {googleSignIn:enabled});
+        await logAdminActivity(admin, "GOOGLE SIGN IN SETTINGS", `Set google sign in as ${enabled}`);
         return{status:200}
     } catch (error) {
         return {status:500,error:error.message}
@@ -386,21 +599,15 @@ export const setGoogleSignIn = async(choice)=> {
 
 export const removeAdminSlot = async()=> {
     try {
-        const {user} = await auth();
-        await db.connect();
-        const system = await System.findOne();
-        const accounts = system.adminAccounts;
-        await system.updateOne({adminAccounts:accounts-1});
-        const activity = new AdminActivity({
-            name:"REMOVE ADMIN SLOT",
-            activity : {
-                admin: user.name,
-                adminId: user._id,
-                action: `Removed admin slot, remaining slots : ${accounts-1}`
-            },
-            date:Date.now()
-        })
-        await activity.save();
+        const {admin, error} = await requireRootAdmin();
+        if(error) return error;
+        const system = await System.findOne().select("adminAccounts");
+        if(system.adminAccounts <= 1){
+            return {status:422, error:"The system must allow at least one admin."};
+        }
+        const remaining = system.adminAccounts - 1;
+        await System.updateOne({_id:system._id}, {adminAccounts:remaining});
+        await logAdminActivity(admin, "REMOVE ADMIN SLOT", `Removed admin slot, remaining slots : ${remaining}`);
         return{status:200}
     } catch (error) {
         return {status:500,error:error.message}
@@ -409,48 +616,36 @@ export const removeAdminSlot = async()=> {
 
 export const addAdminSlot = async()=> {
     try {
-        const {user} = await auth();
-        await db.connect();
-        const system = await System.findOne();
-        const accounts = system.adminAccounts;
-        await system.updateOne({adminAccounts:accounts+1});
-        const activity = new AdminActivity({
-            name:"ADD ADMIN SLOT",
-            activity : {
-                admin: user.name,
-                adminId: user._id,
-                action: `Added an admin slot, total slots : ${accounts+1}`
-            },
-            date:Date.now()
-        })
-        await activity.save();
+        const {admin, error} = await requireRootAdmin();
+        if(error) return error;
+        const system = await System.findOne().select("adminAccounts");
+        const total = system.adminAccounts + 1;
+        await System.updateOne({_id:system._id}, {adminAccounts:total});
+        await logAdminActivity(admin, "ADD ADMIN SLOT", `Added an admin slot, total slots : ${total}`);
         return{status:200}
     } catch (error) {
         return {status:500,error:error.message}
     }
 }
 
-export const deleteAdmin = async(id,email)=> {
+export const deleteAdmin = async(id)=> {
     try {
-        const {user} = await auth();
-        await db.connect();
-        const loggedUser = await User.find({email});
-        if(loggedUser.email !== "drwangeci@gmail.com" && !loggedUser.isSuperAdmin){
-            throw new Error ("This operation is only priveleged to the Root admin of the system");
-        }else{
-            await User.findByIdAndDelete(id);
-            const activity = new AdminActivity({
-                name:"DELETE ADMIN",
-                activity : {
-                    admin: user.name,
-                    adminId: user._id,
-                    action: `Removed admin slot, remaining slots : ${accounts-1}`
-                },
-                date:Date.now()
-            })
-            await activity.save();
-            return{status:200};
+        const {admin, error} = await requireRootAdmin();
+        if(error) return error;
+        if(String(id) === String(admin._id)){
+            return {status:422, error:"You can't delete your own account."};
         }
+        const target = await User.findById(id).select("name email isSuperAdmin").lean();
+        if(!target){
+            return {status:404, error:"That admin no longer exists."};
+        }
+        if(target.isSuperAdmin){
+            return {status:422, error:"A Root admin can't be deleted from here."};
+        }
+        // Their past activity and the filter records they saved are kept for history
+        await User.findByIdAndDelete(id);
+        await logAdminActivity(admin, "DELETE ADMIN", `Deleted admin account for ${target.name} (${target.email})`);
+        return{status:200};
     } catch (error) {
         return {status:500,error:error.message}
     }
@@ -458,9 +653,20 @@ export const deleteAdmin = async(id,email)=> {
 
 export const editUserProfile = async(name,phoneNumber,bio,)=> {
     try {
+        const user = (await auth())?.user;
+        if(!user?._id){
+            return {status:403, error:"This operation is only possible if you are logged in as an admin"};
+        }
+        const cleanPhone = normalizeKenyanPhone(phoneNumber);
+        if(!cleanPhone){
+            return {status:422, error:"Enter a valid Kenyan mobile number, e.g. 0712 345 678."};
+        }
         await db.connect();
-        const {user} = await auth();
-        await User.findByIdAndUpdate(user._id,{name,phoneNumber:Number(phoneNumber),bio});
+        const phoneTaken = await User.findOne({phoneNumber:cleanPhone, _id:{$ne:user._id}}).select("_id").lean();
+        if(phoneTaken){
+            return {status:422, error:"Another admin already uses this phone number."};
+        }
+        await User.findByIdAndUpdate(user._id,{name,phoneNumber:cleanPhone,bio},{runValidators:true});
         const activity = new AdminActivity({
             name:"UPDATE ADMIN PROFILE",
             activity : {
@@ -471,8 +677,7 @@ export const editUserProfile = async(name,phoneNumber,bio,)=> {
             date:Date.now()
         })
         await activity.save();
-        await db.disconnect();
-        return{status:200,body:res};
+        return{status:200};
     } catch (error) {
         return {status:500,error:error.message}
     }
@@ -480,7 +685,8 @@ export const editUserProfile = async(name,phoneNumber,bio,)=> {
 
 export const changeProfilePic = async(uploadedPic)=> {
     try {
-        const {user} = await auth();
+        const user = (await auth())?.user;
+        if(!user?._id) return notSignedIn();
         await db.connect();
         await User.findByIdAndUpdate(user._id,{image:uploadedPic});
         const activity = new AdminActivity({
@@ -501,130 +707,136 @@ export const changeProfilePic = async(uploadedPic)=> {
 }
 
 //dashboard/clients (with pagination)
+// Always returns {clients, numClients} (plus `error` on failure) so the page never has to guess the shape
 export const getClients2 = async (pageNum,limit) => {
-   
-    const skip = (pageNum - 1) * limit
     try {
+        if(!(await auth())?.user) return {...notSignedIn(), clients:[], numClients:0};
+        const perPage = Math.min(Math.max(parseInt(limit, 10) || 25, 1), 100);
+        const page = Math.max(parseInt(pageNum, 10) || 1, 1);
         await db.connect();
-        const numClients =  await Client.countDocuments();
-       const result =  await Client.find({}).limit(Number(limit)).skip(Number(skip));
-       const serClients = [];
-       result.forEach(client => {
-            const serialized ={
-               _id: client._id.toString(),
-               createdAt: client.createdAt.toDateString(),
-               updatedAt: client.updatedAt.toDateString(),
-               firstName: client.firstName,
-               lastName: client.lastName,
-               phoneNumber: client.phoneNumber,
-               residence: client.residence,
-               contactName: client.contactPerson.name,
-               contactCell: client.contactPerson.phoneNumber,
-           }
-        serClients.push(serialized)
-        }
-        )
-        return {clients : serClients, numClients}
+        const [numClients, result] = await Promise.all([
+            Client.countDocuments(),
+            // A stable order, so clients don't repeat or vanish between pages
+            Client.find({}).sort({createdAt:-1, _id:-1}).skip((page - 1) * perPage).limit(perPage).lean(),
+        ]);
+        return {clients: result.map(serializeClient), numClients};
     } catch (error) {
-        return error.message
+        return {status:500, error:error.message, clients:[], numClients:0};
     }
 }
 //dashboard/clients (with pagination by year)
 export const getClients3 = async (year) => {
-
     try {
+        if(!(await auth())?.user) return {...notSignedIn(), clients:[], year};
+        const y = parseInt(year, 10);
+        if(!y) return {status:422, error:"Invalid year.", clients:[], year};
         await db.connect();
-       const result =  await Client.find({
-         dateOfInstallation: {
-           $gte: new Date(`${year}-01-01T00:00:00Z`),
-           $lt: new Date(`${year + 1}-01-01T00:00:00Z`)
-         }
-       });
-       const serClients = [];
-       result.forEach(client => {
-            const serialized ={
-               _id: client._id.toString(),
-               createdAt: client.createdAt.toDateString(),
-               updatedAt: client.updatedAt.toDateString(),
-               firstName: client.firstName,
-               lastName: client.lastName,
-               phoneNumber: client.phoneNumber,
-               residence: client.residence,
-               contactName: client.contactPerson.name,
-               contactCell: client.contactPerson.phoneNumber,
-               dateOfInstallation: client.dateOfInstallation.toDateString()
-           }
-        serClients.push(serialized)
-        }
-        )
-        return {clients : serClients, year}
+        const result = await Client.find({
+            dateOfInstallation: {
+                $gte: new Date(`${y}-01-01T00:00:00Z`),
+                $lt: new Date(`${y + 1}-01-01T00:00:00Z`)
+            }
+        }).sort({dateOfInstallation:1}).lean();
+        return {clients: result.map(serializeClient), year:y};
     } catch (error) {
-        return error.message
+        return {status:500, error:error.message, clients:[], year};
     }
 }
 // /dashboard/clients
-export const searchClient = async (firstName) => {
-    
+// Matches every word typed against first name, last name, residence or phone,
+// so "jane wanjiru" and "0712" both work. Input is escaped before use in $regex.
+export const searchClient = async (text) => {
     try {
+        if(!(await auth())?.user) return {...notSignedIn(), searchResults:[], numClients:0};
+        const words = String(text ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 5);
+        if(!words.length) return {searchResults:[], numClients:0};
+        const conditions = words.map((word) => {
+            const pattern = {$regex: escapeRegex(word), $options:"i"};
+            const or = [{firstName:pattern},{lastName:pattern},{residence:pattern},{phoneNumber:pattern}];
+            // Let "0712…" also find numbers stored as "254712…"
+            const digits = word.replace(/\D/g, "");
+            if(digits.length >= 4 && digits.startsWith("0")) or.push({phoneNumber:{$regex:"^254" + escapeRegex(digits.slice(1))}});
+            return {$or: or};
+        });
         await db.connect();
-        const numClients =  await Client.countDocuments();
-        const result =  await Client.find({firstName:{ $regex: firstName.trim(), $options: "i" }});
-       const serClients = [];
-       result.forEach(client => {
-            const serialized ={
-               _id: client._id.toString(),
-               createdAt: client.createdAt.toDateString(),
-               updatedAt: client.updatedAt.toDateString(),
-               firstName: client.firstName,
-               lastName: client.lastName,
-               phoneNumber: client.phoneNumber,
-               residence: client.residence,
-               contactName: client.contactPerson.name,
-               contactCell: client.contactPerson.phoneNumber,
-           }
-        serClients.push(serialized)
-        })
-        console.log(result,serClients);
-        return {searchResults : serClients, numClients}
+        const [numClients, result] = await Promise.all([
+            Client.countDocuments(),
+            Client.find({$and: conditions}).sort({firstName:1, lastName:1}).limit(200).lean(),
+        ]);
+        return {searchResults: result.map(serializeClient), numClients};
     } catch (error) {
-        return error.message
+        return {status:500, error:error.message, searchResults:[], numClients:0};
     }
 }
 // /dashboard/clients/id/
 export const getClientData = async(clientId)=> {
-
     try {
-        const [client,filterInfo,testInfo] = await Promise.all([Client.findById(clientId), Filter.find({clientId}),Test.find({clientId})]);
+        if(!(await auth())?.user) return notSignedIn();
+        if(!isValidObjectId(clientId)) return {status:404, error:"Client not found."};
+        await db.connect();
+        const [client,filterInfo,testInfo] = await Promise.all([
+            Client.findById(clientId),
+            Filter.find({clientId}).sort({createdAt:1}),
+            Test.find({clientId}).sort({createdAt:1}),
+        ]);
         return {client,filterInfo,testInfo}
     } catch (error) {
         return {status:500,error:error.message}
     }
 }
 
+// setStatus may arrive as a boolean or as the strings "true"/"false" (from the URL)
 export const changeClientStatus = async(clientId,setStatus)=> {
-    const {user} = await auth();
     try {
-        const client = await Client.findById(clientId);
-        await Client.updateOne({_id: clientId},{isActive:setStatus});
+        const user = (await auth())?.user;
+        if(!user) return notSignedIn();
+        if(setStatus !== true && setStatus !== false && setStatus !== "true" && setStatus !== "false"){
+            return {status:422, error:"Invalid status."};
+        }
+        const isActive = setStatus === true || setStatus === "true";
+        if(!isValidObjectId(clientId)) return {status:404, error:"Client not found."};
+        await db.connect();
+        const client = await Client.findByIdAndUpdate(clientId,{isActive},{new:true});
+        if(!client) return {status:404, error:"Client not found. The account may have been deleted."};
+        const label = isActive ? "Active" : "Inactive";
         const activity = new AdminActivity({
             name:"CHANGE CLIENT STATUS",
             activity : {
                 admin: user.name,
                 adminId: user._id,
-                action: `Changed status for ${client.firstName} ${client.lastName} to ${setStatus}`
+                action: `Changed status for ${client.firstName} ${client.lastName} to ${label}`
             },
             date:Date.now()
         })
         await activity.save();
-        return{status:200,message:`Status Change Operation was successfull. Account status is ${client.isActive ? "Active" : "Inactive"}`};
+        return{status:200, isActive, message:`Status Change Operation was successfull. Account status is ${label}`};
     } catch (error) {
         return {status:500,error:error.message}
     }
 }
 
 export const deleteClient = async(clientId,clientName)=> {
-    const {user} = await auth();
     try {
+        const session = await auth();
+        const user = session?.user;
+        if(!user){
+            return {status:403, error:"This operation is only possible if you are logged in as an admin"};
+        }
+        // The client page disconnects after rendering, so a connection is not guaranteed here
+        await db.connect();
+        const client = await Client.findById(clientId);
+        if(!client){
+            return {status:404, error:"Client not found. The account may already have been deleted."};
+        }
+        // Remove the client's records too, otherwise the cron keeps queuing reminders for a deleted client
+        const filters = await Filter.find({clientId}).select('_id').lean();
+        const filterIds = filters.map(f => f._id);
+        await Promise.all([
+            ProcessingQueue.deleteMany({filterId: {$in: filterIds}}),
+            Notification.deleteMany({clientId}),
+            Filter.deleteMany({clientId}),
+            Test.deleteMany({clientId}),
+        ]);
         await Client.findByIdAndDelete(clientId);
         const activity = new AdminActivity({
             name:"DELETE CLIENT",

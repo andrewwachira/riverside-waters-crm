@@ -33,6 +33,8 @@ const notificationSchema = new mongoose.Schema(
 // Create indexes for efficient querying
 notificationSchema.index({ clientId: 1, filterId: 1, notificationType: 1, createdAt: -1 });
 notificationSchema.index({ status: 1, nextRetryAt: 1 }); // For retry processing
+// "Has this client already been reminded about this filter for this due date?"
+notificationSchema.index({ clientId: 1, notificationType: 1, "filtersIncluded.filterName": 1 });
 
 const Notification = mongoose.models?.Notification || mongoose.model("Notification", notificationSchema);
 export default Notification;

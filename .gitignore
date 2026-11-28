@@ -34,3 +34,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# client data exports (personal data - never commit)
+exports/
+
+# editor settings
+.idea/
+
+# local production test builds (kept apart from the dev server's .next)
+.next-build/

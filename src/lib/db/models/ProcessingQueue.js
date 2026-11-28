@@ -7,7 +7,7 @@ const processingQueueSchema = new mongoose.Schema(
         notificationId: {type: mongoose.Schema.Types.ObjectId, ref: "Notification"},
         taskType: {
             type: String, 
-            enum: ["StatusUpdate", "NotificationCheck", "NotificationRetry"],
+            enum: ["StatusUpdate", "NotificationCheck", "PastDueCheck", "NotificationRetry"], // NotificationCheck = due-soon reminder
             required: true
         },
         status: {

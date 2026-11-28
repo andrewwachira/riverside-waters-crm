@@ -36,8 +36,10 @@ function EditFilterInfo({params}) {
       setLoading(true);
       const res = await fetch(`/api/clients/${params.id}/filterInfo`);
       const data = await res.json();
-      if(res.status === 200) setRes(res); setLoading(false);
-      if(res.status === 200 && data.filter !== null){
+      // The API reports its outcome in data.status (the HTTP status is 200 for most replies)
+      if(data.status === 200) setRes(res);
+      if(data.status === 200 && data.filter){
+        setFetchError(false);
         setU3Val(data.filter.u3_ChangeDate);
         setRoVal(data.filter.ro_ChangeDate);
         setPcVal(data.filter.pc_ChangeDate);
@@ -49,7 +51,7 @@ function EditFilterInfo({params}) {
         setFilterId(data.filter._id);
         setFilterDates([prevU3,prevRo,prevPc,prevRc]);
       }else{
-        setFetchError(res.error);
+        setFetchError(data.error || "Could not load this client's filter information.");
       }
       setLoading(false);
     }
@@ -57,8 +59,9 @@ function EditFilterInfo({params}) {
 
   },[params.id,triggerEffect]);
 
+   // Replace the date for one filter (without mutating state in place)
    const getDate= (date,inputName) => {
-        const item =filterDates.find(item => item.filterName === inputName).date=date;
+        setFilterDates(prev => prev.map(item => item.filterName === inputName ? {...item, date} : item));
   }
   
   const handleEditFilter = async(e) => {

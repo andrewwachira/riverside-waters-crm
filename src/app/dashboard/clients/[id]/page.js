@@ -7,16 +7,25 @@ import Test from '@/lib/db/models/Test';
 import Link from 'next/link';
 import { getDateDiff } from '@/lib/utils';
 import dynamic from 'next/dynamic';
+import mongoose from 'mongoose';
+import { buildReminderRows } from '@/lib/queue/reminders';
+import ReminderTable from '@/components/Reminders/ReminderTable';
 const ChangeHistoryTab = dynamic(() => import('@/components/ChangeHistoryTab'), {
   ssr: false // Prevent server-side rendering for client components
 })
 async function Clients({params}) {
-  
-  await db.connect();
-  const client = await Client.findById(params.id);
-  const filterInfo = await Filter.find({clientId:params.id});
-  const testInfo  = await Test.find({clientId:params.id});
-  await db.disconnect();
+  // A malformed id would make findById throw (500 page) instead of showing "Client not found"
+  const validId = mongoose.Types.ObjectId.isValid(params.id);
+  let client = null, filterInfo = [], testInfo = [];
+  if (validId) {
+    await db.connect();
+    [client, filterInfo, testInfo] = await Promise.all([
+      Client.findById(params.id),
+      // Oldest first: the page treats the last entry as the latest change round / test
+      Filter.find({clientId:params.id}).sort({createdAt:1}),
+      Test.find({clientId:params.id}).sort({createdAt:1}),
+    ]);
+  }
   if (!client) {
     return (
       <DefaultLayout>
@@ -24,6 +33,11 @@ async function Clients({params}) {
       </DefaultLayout>
     )
   }
+  // SMS reminders for the filters in the latest replacement round
+  const latestRound = filterInfo[filterInfo.length - 1];
+  const reminderRows = latestRound
+    ? await buildReminderRows([latestRound.toObject()], new Map([[String(client._id), client.toObject()]]))
+    : [];
   return (
     <DefaultLayout>
       <Breadcrumb pageName="clients" additonalRoute={client.firstName}/>
@@ -173,7 +187,7 @@ async function Clients({params}) {
 
                       <div className="grid grid-row-4 rounded-sm bg-white dark:bg-meta-4 w-full">
                           <div className=" border-b border-stroke flex items-center justify-center p-2.5">
-                            <p className={`text-black`}>{testInfo[testInfo.length-1].testResults.florideTest.date.toDateString()}</p>
+                            <p className={`text-black`}>{testInfo[testInfo.length-1].testResults?.florideTest?.date?.toDateString() ?? "-"}</p>
                           </div>
                           <div className=" border-b border-stroke flex items-center justify-center p-2.5">
                             <p className={`text-black`}>{testInfo[testInfo.length-1].testResults.florideTest.raw}</p>
@@ -240,6 +254,12 @@ async function Clients({params}) {
                 <div className="w-full border border-rose-600 rounded-md m-auto mx-4 mb-4 text-center my-3 bg-rose-200 p-3 text-rose-800">No Test Details Yet</div>
               }
         </div >
+        {/* Filter reminders (SMS) for the current replacement round */}
+        <div className="rounded-sm border border-stroke bg-white px-5 pb-5 mb-7 pt-6 shadow-default dark:border-strokedark dark:bg-boxdark sm:px-7.5 w-full">
+          <h4 className="mb-1 text-xl font-semibold text-black dark:text-white">Filter Reminders</h4>
+          <p className="mb-4 text-sm">SMS sent about 30 days before each filter is due, and 3 days after it expires if it hasn&apos;t been replaced. &quot;Sent&quot; means the SMS network accepted the message.</p>
+          <ReminderTable rows={reminderRows} showClient={false} emptyText="No filter information yet." />
+        </div>
               {/* Change History tab */}
             <ChangeHistoryTab filterInfo={JSON.parse(JSON.stringify(filterInfo))} />
 
@@ -257,9 +277,9 @@ async function Clients({params}) {
               </div>
             </div>
           </div>
-          <Link href={`/dashboard/clients/${client._id}/account-management/status?set=${!client.isActive}&client=${client.firstName} ${client.lastName}`} className="flex justify-center w-full rounded bg-primary p-3 my-5 font-medium text-white hover:bg-opacity-90">Change status to {client.isActive ? "Inactive" : "Active"}</Link>
+          <Link href={`/dashboard/clients/${client._id}/account-management/status?set=${!client.isActive}&client=${encodeURIComponent(`${client.firstName} ${client.lastName}`)}`} className="flex justify-center w-full rounded bg-primary p-3 my-5 font-medium text-white hover:bg-opacity-90">Change status to {client.isActive ? "Inactive" : "Active"}</Link>
           <div className='heading-separator'> Account deletion</div>
-          <Link href={`/dashboard/clients/${client._id}/account-management/delete?client=${client.firstName} ${client.lastName}`} className="flex justify-center rounded bg-danger p-3 my-5 font-medium text-white hover:bg-opacity-90">Permanently delete {client.firstName} {client.lastName}&apos;s account</Link>
+          <Link href={`/dashboard/clients/${client._id}/account-management/delete?client=${encodeURIComponent(`${client.firstName} ${client.lastName}`)}`} className="flex justify-center rounded bg-danger p-3 my-5 font-medium text-white hover:bg-opacity-90">Permanently delete {client.firstName} {client.lastName}&apos;s account</Link>
          
         </div>
     </div>

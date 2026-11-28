@@ -1,25 +1,35 @@
-// vercel-cron-job.js
-// This file is designed for Vercel Cron Jobs with 10s timeout constraints
-import {NextResponse as res} from 'next/server';
+// app/api/cron/route.js 
+import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import Filter from '@/lib/db/models/Filter';
 import Notification from '@/lib/db/models/Notification';
 import ProcessingQueue from '@/lib/db/models/ProcessingQueue';
+import { processQueue } from '@/lib/queue/processQueue';
+import { PAST_DUE_AFTER_DAYS, PAST_DUE_LAST_DAY } from '@/lib/queue/reminders';
+
+// Force this route to be dynamically rendered at runtime (fixes the build error)
+export const dynamic = 'force-dynamic';
+// Vercel allows a function up to 60s on every plan; queueing takes a few seconds,
+// the rest is used to process the queue in the same run.
+export const maxDuration = 60;
+const RUN_BUDGET_MS = 50000; // leaves ~10s for the last task and the response
+
 /**
- * Main handler for Vercel cron job
- * Instead of processing everything at once, this identifies work to be done
- * and queues it for background processing
+ * Main handler for the daily Vercel cron job (08:00 in Kenya):
+ * 1. finds the work to be done (status updates, reminders due in a month, retries) and queues it
+ * 2. processes the queue straight away, so reminders go out in this same run.
+ * Anything not finished stays queued for the next run (or for /api/queue-processor).
  */
 export async function GET(req) {
-
-    try { 
+    try {
         console.log('Received cron job request');
-        // // Verify the cron job signature if needed
-        if (req.headers.get('Authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+
+        // Verify the cron job signature (Vercel sends "Bearer <CRON_SECRET>")
+        const authHeader = req.headers.get('authorization');
+        if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
              return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
-     
-        
+      
         console.log('Starting filter status check job');
         const startTime = Date.now();
         
@@ -34,133 +44,156 @@ export async function GET(req) {
         oneMonthFromNow.setMonth(oneMonthFromNow.getMonth() + 1);
         oneMonthFromNow.setHours(0, 0, 0, 0);
         
+        // Matches a filter record where that specific filter is still Active and its date matches.
+        // (Checking "any filter Active" + "any date" separately queued records whose only
+        // past date belonged to a filter already marked Past Due - every day, forever.)
+        const FILTERS = ['u3', 'ro', 'pc', 'rc'];
+        const activeWithDate = (dateCondition) => ({
+            $or: FILTERS.map((name) => ({
+                [`${name}_ChangeDate`]: dateCondition,
+                status: { $elemMatch: { filterName: name, status: 'Active' } }
+            }))
+        });
+
         // STEP 1: Queue filter status updates for past due filters
-        // This just marks filters for updating, doesn't do the actual updates
-        const filtersToUpdate = await Filter.find({
-            status: {
-                $elemMatch: {
-                    status: 'Active'
-                }
-            },
-            $or: [
-                { u3_ChangeDate: { $lt: today } },
-                { ro_ChangeDate: { $lt: today } },
-                { pc_ChangeDate: { $lt: today } },
-                { rc_ChangeDate: { $lt: today } }
-            ]
-        }).select('_id').lean();
+        const filtersToUpdate = await Filter.find(activeWithDate({ $lt: today })).select('_id').lean();
         
         console.log(`Found ${filtersToUpdate.length} filters to update status`);
         
-        // Create a processing queue entry for each filter that needs updating
-        // This just creates tasks, doesn't do the actual processing
         const updateQueue = filtersToUpdate.map(filter => ({
             filterId: filter._id,
             taskType: 'StatusUpdate',
             status: 'Pending',
             createdAt: new Date(),
-            priority: 1 // Higher priority than notifications
+            priority: 1
         }));
         
         // STEP 2: Queue notification creation for filters due in one month
-        // Find filters with any date close to one month from now
-        const monthWindow = 2; // 2 days window to account for varying month lengths
-        const filtersForNotification = await Filter.find({
-            status: { 
-                $elemMatch: { 
-                    status: 'Active' 
-                } 
-            },
-            $or: [
-                { 
-                    u3_ChangeDate: { 
-                        $gte: new Date(oneMonthFromNow.getTime() - monthWindow * 24 * 60 * 60 * 1000),
-                        $lte: new Date(oneMonthFromNow.getTime() + monthWindow * 24 * 60 * 60 * 1000)
-                    } 
-                },
-                { 
-                    ro_ChangeDate: { 
-                        $gte: new Date(oneMonthFromNow.getTime() - monthWindow * 24 * 60 * 60 * 1000),
-                        $lte: new Date(oneMonthFromNow.getTime() + monthWindow * 24 * 60 * 60 * 1000)
-                    } 
-                },
-                { 
-                    pc_ChangeDate: { 
-                        $gte: new Date(oneMonthFromNow.getTime() - monthWindow * 24 * 60 * 60 * 1000),
-                        $lte: new Date(oneMonthFromNow.getTime() + monthWindow * 24 * 60 * 60 * 1000)
-                    } 
-                },
-                { 
-                    rc_ChangeDate: { 
-                        $gte: new Date(oneMonthFromNow.getTime() - monthWindow * 24 * 60 * 60 * 1000),
-                        $lte: new Date(oneMonthFromNow.getTime() + monthWindow * 24 * 60 * 60 * 1000)
-                    } 
-                }
-            ]
-        }).select('_id').lean();
+        const monthWindow = 2; // 2 days window
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        const filtersForNotification = await Filter.find(activeWithDate({
+            $gte: new Date(oneMonthFromNow.getTime() - monthWindow * DAY_MS),
+            $lte: new Date(oneMonthFromNow.getTime() + monthWindow * DAY_MS)
+        })).select('_id').lean();
         
         console.log(`Found ${filtersForNotification.length} filters for notification checks`);
         
-        // Create a processing queue entry for each filter that needs notification
         const notificationQueue = filtersForNotification.map(filter => ({
             filterId: filter._id,
             taskType: 'NotificationCheck',
             status: 'Pending',
             createdAt: new Date(),
-            priority: 2 // Lower priority than status updates
+            priority: 2
         }));
-        
+
+        // STEP 2b: Queue past-due reminders for filters whose date passed 3-9 days ago
+        // and that haven't been replaced (status Active or Past Due)
+        const pastDueFrom = new Date(today.getTime() - PAST_DUE_LAST_DAY * DAY_MS);
+        const pastDueTo = new Date(today.getTime() - PAST_DUE_AFTER_DAYS * DAY_MS);
+        const filtersPastDue = await Filter.find({
+            $or: FILTERS.map((name) => ({
+                [`${name}_ChangeDate`]: { $gte: pastDueFrom, $lte: pastDueTo },
+                status: { $elemMatch: { filterName: name, status: { $in: ['Active', 'Past Due'] } } }
+            }))
+        }).select('_id').lean();
+        console.log(`Found ${filtersPastDue.length} filters for past-due checks`);
+        const pastDueQueue = filtersPastDue.map(filter => ({
+            filterId: filter._id,
+            taskType: 'PastDueCheck',
+            status: 'Pending',
+            createdAt: new Date(),
+            priority: 2
+        }));
+
         // Step 3: Add retry tasks for failed notifications
-        // Find notifications that need retry
         const failedNotifications = await Notification.find({
             status: 'Failed',
             retryCount: { $lt: 3 },
             nextRetryAt: { $lte: new Date() }
-        }).select('_id').limit(100).lean(); // Limit to avoid too many items
+        }).select('_id').limit(100).lean();
         
         console.log(`Found ${failedNotifications.length} failed notifications for retry`);
         
-        // Create processing queue entries for retry attempts
         const retryQueue = failedNotifications.map(notification => ({
             notificationId: notification._id,
             taskType: 'NotificationRetry',
             status: 'Pending',
             createdAt: new Date(),
-            priority: 3 // Lowest priority
+            priority: 3
         }));
         
-        // Combine all queue items
-        const processingQueue = [...updateQueue, ...notificationQueue, ...retryQueue];
-        console.log(processingQueue);
-        // Save all queued tasks to the database
+        // Self-healing: when the processor hasn't been running, the same filter can be
+        // waiting in the queue many times over. Keep one pending task per filter/notification.
+        const duplicates = await ProcessingQueue.aggregate([
+            { $match: { status: 'Pending' } },
+            { $sort: { createdAt: 1 } },
+            { $group: { _id: { t: '$taskType', f: '$filterId', n: '$notificationId' }, ids: { $push: '$_id' }, count: { $sum: 1 } } },
+            { $match: { count: { $gt: 1 } } }
+        ]);
+        const extraIds = duplicates.flatMap((d) => d.ids.slice(1));
+        if (extraIds.length) {
+            await ProcessingQueue.deleteMany({ _id: { $in: extraIds } });
+            console.log(`Removed ${extraIds.length} duplicate pending tasks`);
+        }
+        // A reminder check is only useful inside its ±2-day window; older pending ones would send nothing
+        const expired = await ProcessingQueue.deleteMany({
+            status: 'Pending', taskType: 'NotificationCheck',
+            createdAt: { $lt: new Date(Date.now() - (monthWindow + 1) * DAY_MS) }
+        });
+        if (expired.deletedCount) console.log(`Removed ${expired.deletedCount} expired reminder checks`);
+
+        // Combine all queue items, skipping any that are already waiting in the queue
+        // (otherwise tasks pile up day after day whenever the processor isn't running)
+        const waiting = await ProcessingQueue.find({ status: { $in: ['Pending', 'Processing'] } })
+            .select('taskType filterId notificationId').lean();
+        const waitingKeys = new Set(waiting.map((t) => `${t.taskType}:${t.filterId || t.notificationId}`));
+        const processingQueue = [...updateQueue, ...notificationQueue, ...pastDueQueue, ...retryQueue]
+            .filter((t) => !waitingKeys.has(`${t.taskType}:${t.filterId || t.notificationId}`));
+
+        // Housekeeping: finished tasks older than 30 days are no longer useful
+        const cleaned = await ProcessingQueue.deleteMany({
+            status: { $in: ['Completed', 'Failed'] },
+            updatedAt: { $lt: new Date(Date.now() - 30 * DAY_MS) }
+        });
+        if (cleaned.deletedCount) console.log(`Removed ${cleaned.deletedCount} old queue tasks`);
+
         if (processingQueue.length > 0) {
             await ProcessingQueue.insertMany(processingQueue);
             console.log(`Queued ${processingQueue.length} tasks for background processing`);
         }
         
+        const queuedIn = Date.now() - startTime;
+
+        // Process the queue in this same run (status updates, then reminders, then retries)
+        // with whatever time is left; leftovers wait for the next run.
+        const processing = await processQueue({ budgetMs: Math.max(RUN_BUDGET_MS - queuedIn, 0) });
+
         const elapsed = Date.now() - startTime;
-        console.log(`Cron job completed in ${elapsed}ms`);
-        
-        // Return success response
-        return res.json({ 
-            success: true, 
-            message: 'Tasks queued successfully',
+        console.log(`Cron job completed in ${elapsed}ms (processed ${processing.processed}, ${processing.stillPending} still pending)`);
+
+        return NextResponse.json({
+            success: true,
+            message: 'Tasks queued and processed',
             stats: {
                 filtersToUpdate: filtersToUpdate.length,
                 filtersForNotification: filtersForNotification.length,
+                filtersPastDue: filtersPastDue.length,
                 failedNotifications: failedNotifications.length,
                 totalTasks: processingQueue.length,
+                removedDuplicates: extraIds.length,
+                queueTime: `${queuedIn}ms`,
                 executionTime: `${elapsed}ms`
-            }
-        },{status:200});
+            },
+            processing
+        }, { status: 200 });
+
     } catch (error) {
         console.error('Error in cron job:', error);
-        return res.json({ 
+        return NextResponse.json({ 
             error: 'Cron job execution failed',
             message: error.message
-        },{status:500});
+        }, { status: 500 });
     } finally {
-        // Ensure database connection is closed
         try {
             await db.disconnect();
         } catch (err) {

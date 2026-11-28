@@ -22,16 +22,15 @@ function Page() {
 
     async function action(res) {
         if(res === 0){
-            const {status,message} = await deleteClient(id,client);
+            const {status,message,error} = await deleteClient(id,client);
+            setModalOpen(false);
             if(status === 200) {
-                setModalOpen(false);
                 toast.success(`Account deleted successfully.`);
-                setMessage(message); 
-            }
-            if(status === 500) {
-                setModalOpen(false);
-                toast.error("Account deletion not successfull");
                 setMessage(message);
+            } else {
+                toast.error("Account deletion not successfull");
+                // The action returns failures under `error`, so show that instead of a blank page
+                setMessage(error || "Account deletion failed for an unknown reason.");
             }
         }else{
             onRequestClose();

@@ -7,9 +7,10 @@ export async function POST(req) {
         return res.json({ error: "Missing required fields" }, { status: 400 });   
     }
    
-    const emailResponse = await sendEmail(email, subject, body);
-    if (emailResponse.error) {
-        return res.json({ error: emailResponse.error }, { status: 500 });
+    try {
+        await sendEmail(email, subject, body);
+    } catch (error) {
+        return res.json({ error: error.message }, { status: 500 });
     }
     return res.json({ message: "Email sent successfully" }, { status: 200 });
 }

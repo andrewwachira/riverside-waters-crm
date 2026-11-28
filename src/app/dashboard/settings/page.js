@@ -6,7 +6,7 @@ import { useEffect, useState} from 'react';
 import avatar from "../../../../public/images/avatar.png";
 import toast from 'react-hot-toast';
 import SwitcherThree from '@/components/Switchers/SwitcherThree';
-import { setGoogleSignIn,removeAdminSlot,addAdminSlot } from '@/actions/server';
+import { setGoogleSignIn,removeAdminSlot,addAdminSlot,deleteAdmin } from '@/actions/server';
 import Link from 'next/link';
 import Warning from '@/components/Modals/Warning';
 import Image from 'next/image';
@@ -25,7 +25,7 @@ function Settings() {
 
     const [showOptions,setShowOptions] = useState(false);
     const [optionId,setOptionId] = useState(null);
-    const [confirmDelete,setConfirmDelete] = useState(false);
+    const [pendingDelete,setPendingDelete] = useState(null); // {id, name} of the admin awaiting confirmation
     const [warning,setWarning] = useState(false);
     const [warningMessage,setWarningMessage] = useState(null);
     const [removeBtnLoading,setRemoveBtnLoading] = useState(false);
@@ -47,11 +47,12 @@ function Settings() {
     const onRequestClose = () => {
       setWarning(false);
       setWarningMessage("");
+      setPendingDelete(null);
     }
 
     const handleAddAdminSlot = async (e) => {
       e.preventDefault();
-     if(!loggedUser.isSuperAdmin){
+     if(!loggedUser?.isSuperAdmin){
        toast.error("Only Root admin can add admin slots to the system");
      } else{
       setAddBtnLoading(true);
@@ -69,10 +70,10 @@ function Settings() {
     }
     const handleRemoveAdminSlot = async (e) => {
       e.preventDefault();
-     if(!loggedUser.isSuperAdmin){
-       toast.error("Only Root admin can add admin slots to the system");
+     if(!loggedUser?.isSuperAdmin){
+       toast.error("Only Root admin can remove admin slots from the system");
      }
-    else if(settings.users.length >= settings.system.adminAccounts){
+    else if(settings?.users?.length >= settings?.system?.adminAccounts){
         toast.error("Delete an admin account first");
      } else{
         setRemoveBtnLoading(true);
@@ -89,38 +90,47 @@ function Settings() {
      }
     }
 
+    // Returns false on failure so the switch can flip back
     const enableGoogleSignin = async (enabled) => {
       const res = await setGoogleSignIn(enabled);
       if(res.status === 200){
-        toast.success("Google Signin Changed");
+        toast.success(`Google sign-in ${enabled ? "enabled" : "disabled"}`);
+        mutate("/api/system/getSettings");
+        return true;
+      }
+      toast.error(res.error);
+      return false;
+    }
+
+    // Step 1: ask for confirmation (the delete itself runs from the modal's "Yes, Delete")
+    const handleDeleteAdmin = (id,name) => {
+      setShowOptions(false);
+      if(!loggedUser?.isSuperAdmin){
+        toast.error("Only Root admin can delete admin accounts");
+        return;
+      }
+      setPendingDelete({id,name});
+      setWarningMessage(`Are you sure you want to permanently delete ${name} from the system?`);
+      setWarning(true);
+    }
+
+    // Step 2: the admin confirmed in the modal
+    const confirmDeleteAdmin = async () => {
+      const target = pendingDelete;
+      onRequestClose();
+      if(!target) return;
+      const res = await deleteAdmin(target.id);
+      if(res.status === 200){
+        mutate("/api/system/getSettings");
+        toast.success(`${target.name} has been deleted`);
       }else{
         toast.error(res.error);
       }
     }
-
-    const handleDeleteAdmin = async (id,name) => {
-      if(!loggedUser.isSuperAdmin){
-        toast.error("Only Root admin can add admin slots to the system");
-      }else{
-        setWarning(true);
-        setWarningMessage(`Are you sure you want to permanently delete ${name} from the system?`);
-        if(confirmDelete){
-          onRequestClose();
-          const res = await deleteAdmin(id,loggedUser.email);
-          if(res.status === 200){
-            mutate("/api/system/getSettings");
-            toast.success("Google Signin Changed");
-          }else{
-            toast.error(res.error);
-          }
-        }
-      }
-      
-    }
   return (
     <DefaultLayout>
       <Breadcrumb pageName={`settings`}/>
-      {warning && <Warning onRequestClose={onRequestClose} message={warningMessage} setConfirmDelete={setConfirmDelete} />}
+      {warning && <Warning onRequestClose={onRequestClose} message={warningMessage} setConfirmDelete={confirmDeleteAdmin} />}
       <form>
         <div className="rounded-md border border-stroke bg-white px-5 pb-2.5 mb-7 pt-6 shadow-default dark:border-strokedark dark:bg-boxdark sm:px-7.5 xl:pb-1 w-full">
           <h1 className='text-2xl mb-2 text-bold'>Accounts</h1>
@@ -176,7 +186,10 @@ function Settings() {
           <h1  className='text-2xl mb-2 text-bold'>Security</h1>
           <div className='flex items-center p-3'>
             <p className='m-3'>Enable Google Sign in</p>
-            <SwitcherThree defaultChoice={settings?.googleSignIn} enableGoogleSignin={enableGoogleSignin} ></SwitcherThree>
+            {/* googleSignIn lives under settings.system; mount once loaded so the switch starts in the saved position */}
+            {settings?.system ?
+              <SwitcherThree key={String(settings.system.googleSignIn)} defaultChoice={settings.system.googleSignIn === true} enableGoogleSignin={enableGoogleSignin} ></SwitcherThree>
+              : <span className="text-sm">{sysError ? "Error fetching data" : "loading..."}</span>}
           </div>
         </div>
         <div className="rounded-md border border-stroke bg-white px-5 pb-2.5 mb-7 pt-6 shadow-default dark:border-strokedark dark:bg-boxdark sm:px-7.5 xl:pb-1 w-full">

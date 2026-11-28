@@ -1,28 +1,18 @@
 import { NextResponse as res } from "next/server";
-import axios from "axios";
+import { auth } from "@/auth";
+import { sendSMS } from "@/lib/utils/notificationService";
 
+// Riverside Dental one-off SMS. Uses the shared sendSMS so the number is validated
+// and a refusal from the gateway is reported instead of shown as a success.
 export async function POST(req) {
-    const {client,message}  = await req.json();
+    if (!(await auth())?.user) {
+        return res.json({ message: "Admin Login required" }, { status: 401 });
+    }
+    const { client, message } = await req.json();
     try {
-        const {data} = await axios.post("https://smsportal.hostpinnacle.co.ke/SMSApi/send",
-          {
-                userid : "andrewwachira1",
-                password : "Exclamation1!",
-                senderid : "RIVERSIDE",
-                msgType : "unicode",
-                duplicatecheck : "true",
-                sendMethod : "quick",
-                sms: [
-                    {
-                    mobile: [client],
-                    msg: message
-                    }
-                ]
-            },
-        )
-        
-        return res.json({message:"Text sent successfully"});
+        await sendSMS([client], message);
+        return res.json({ message: "Text sent successfully" });
     } catch (error) {
-        return res.json({message:error.message});
+        return res.json({ message: error.message }, { status: 502 });
     }
 }

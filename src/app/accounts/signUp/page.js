@@ -7,6 +7,7 @@ import { useForm } from "react-hook-form";
 import { createUser } from "../../../actions/server";
 import {useRouter} from "next/navigation";
 import useSWR from "swr";
+import { validateKenyanPhone } from "@/lib/utils/phone";
 
 export default function SignUp() {
     const router = useRouter();
@@ -29,8 +30,9 @@ export default function SignUp() {
         const result =  await createUser(name,email,phoneNumber,password);
         setLoading(false);
         if(result.status === 201){
+            setError(null);
             setMessage(result.message)
-            router.push("/dashboard")
+            router.push(result.signedIn ? "/dashboard" : "/accounts/signIn")
         }else{
             setError(result.message);
         }
@@ -115,7 +117,7 @@ export default function SignUp() {
                             <div className="mb-4">
                                 <label className="mb-2.5 block font-medium text-black "> Phone Number </label>
                                 <div className="relative">
-                                    <input type="tel" name="phone number" {...register("phoneNumber",{required:{value: /^\d{10,10}$/,message:"Enter phone Number as per the format"}})} placeholder="0712-345-678" className={`w-full rounded-lg border border-stroke bg-transparent py-4 pl-6 pr-10 text-black outline-none focus:border-primary focus-visible:shadow-none dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors.phoneNumber && "border-rose-500"}`}/>
+                                    <input type="tel" name="phone number" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0712 345 678" className={`w-full rounded-lg border border-stroke bg-transparent py-4 pl-6 pr-10 text-black outline-none focus:border-primary focus-visible:shadow-none dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors.phoneNumber && "border-rose-500"}`}/>
                                     <span className="absolute right-4 top-4">
                                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="size-6 text-slate-400">
                                             <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 0 0 6 3.75v16.5a2.25 2.25 0 0 0 2.25 2.25h7.5A2.25 2.25 0 0 0 18 20.25V3.75a2.25 2.25 0 0 0-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" />
@@ -154,7 +156,7 @@ export default function SignUp() {
                             <div className="mb-6">
                             <label className="mb-2.5 block font-medium text-black"> Retype Password </label>
                                 <div className="relative">
-                                    <input type="password" placeholder="6+ Characters, 1 Capital letter" name="retype password" {...register("retypePassword",{required:"Please enter your password",minLength:{value:6,message:"Please enter a password with more than 5 characters"},validate: (value)=>value === getValues("password")})} className={`w-full rounded-lg border border-stroke bg-transparent py-4 pl-6 pr-10 text-black outline-none focus:border-primary focus-visible:shadow-none dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors.retypePassword && "border-rose-500"}`} />
+                                    <input type="password" placeholder="Type the password again" name="retype password" {...register("retypePassword",{required:"Please enter your password",minLength:{value:6,message:"Please enter a password with more than 5 characters"},validate: (value)=>value === getValues("password")})} className={`w-full rounded-lg border border-stroke bg-transparent py-4 pl-6 pr-10 text-black outline-none focus:border-primary focus-visible:shadow-none dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors.retypePassword && "border-rose-500"}`} />
                                     <span className="absolute right-4 top-4">
                                     <svg className="fill-current" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg" >
                                         <g opacity="0.5">

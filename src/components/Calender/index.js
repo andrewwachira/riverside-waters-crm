@@ -1,13 +1,14 @@
 "use client"
 import Breadcrumb from "../Breadcrumbs/Breadcrumb";
-import {useState,useEffect} from "react";
+import {useState,useEffect,useMemo} from "react";
 import Link from "next/link";
 // import { getScheduleData } from "@/actions/server";
 import { getDateDiff } from "@/lib/utils";
 import useColorMode from "@/hooks/useColorMode";
 import useSWR from "swr";
 
-const Calendar = () => {
+// onMonthChange(month, year) tells the Scheduler page which month is shown (month: 0-11)
+const Calendar = ({ onMonthChange }) => {
   const [colorMode, setColorMode] = useColorMode();
   const [month,setMonth] = useState(new Date().getMonth());
   const [year,setYear] = useState(new Date().getFullYear());
@@ -20,7 +21,13 @@ const Calendar = () => {
   const [schedulerData,setSchedulerData] = useState([]);
   const [scheduleDataErr,setScheduleDataErr] = useState(null);
   const [loading,setLoading] = useState(false);
-  const [weeks,setWeeks] = useState(generateCalendar());
+  // Rebuilt whenever the month changes (it used to be built once, so other months kept the first month's layout)
+  const weeks = useMemo(() => generateCalendar(), [month, year]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onMonthChange?.(month, year); }, [month, year]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Previous/Next wrap across years instead of going to month -1 or 12
+  const prevMonth = () => { if (month === 0) { setMonth(11); setYear(y => y - 1); } else setMonth(m => m - 1); };
+  const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y + 1); } else setMonth(m => m + 1); };
   
 
   async function getData(key){
@@ -66,7 +73,7 @@ const Calendar = () => {
 
   function getDaysInMonth(month){
     const daysInMonth = monthDays[month];
-    return (month === 1 && isLeapYear(currentYear)) ? 29 : daysInMonth;
+    return (month === 1 && isLeapYear(year)) ? 29 : daysInMonth;
   };
 
   function generateCalendar(){
@@ -111,9 +118,9 @@ const Calendar = () => {
       <Breadcrumb pageName={`scheduler`} additonalRoute={`${year}`} />
       {scheduleDataErr && <div className="w-fit border border-rose-600 rounded-md m-auto my-3 bg-rose-200 p-3 text-rose-800">{scheduleDataErr}</div>}
       <div className="flex items-center justify-center">
-        <button className="px-1 mx-4  bg-primary px-4 py-2 rounded-md text-center text-sm text-white" onClick={()=>setMonth(prevState=> --prevState)} >Previous</button>
+        <button className="px-1 mx-4  bg-primary px-4 py-2 rounded-md text-center text-sm text-white" onClick={prevMonth} >Previous</button>
         <h1 className="text-3xl py-2 w-full text-black dark:text-slate:400 font-bold text-center dark:text-white dark:font-thin">{monthsArray[month]}</h1>
-        <button className="px-1 mx-4 bg-primary px-4 py-2 rounded-md text-center text-sm text-white" onClick={()=>setMonth(prevState=> ++prevState)}>Next</button>
+        <button className="px-1 mx-4 bg-primary px-4 py-2 rounded-md text-center text-sm text-white" onClick={nextMonth}>Next</button>
       </div>
        <div className="w-full max-w-full rounded-sm border border-stroke bg-white shadow-default dark:border-strokedark dark:bg-boxdark">
        <table className="w-full">

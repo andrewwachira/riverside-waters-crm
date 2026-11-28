@@ -31,7 +31,13 @@ function TestForm() {
             setClientsLoading(true);
             try {
                 const clients = await getClients();
-                setClients(clients);
+                // getClients returns an object ({message} / {error}) instead of a list when it fails
+                if (Array.isArray(clients)) {
+                    setClients(clients);
+                } else {
+                    setClients([]);
+                    toast.error(clients?.message || clients?.error || "Failed to load clients", { id: "clients-load-error" });
+                }
             } catch (error) {
                 console.error("Failed to fetch clients:", error);
                 toast.error("Failed to load clients");

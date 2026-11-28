@@ -13,7 +13,7 @@ import avatar from "../../../public/images/avatar.png";
 import axios from "axios";
 
 // SWR fetcher function
-const fetcher = (url) => axios.get(url).then(res => res.data.payload);
+const fetcher = (url) => axios.get(url, { headers: { "Cache-Control": "no-cache" } }).then(res => res.data.payload);
 
 const DashboardUI = () => {
   const [colorMode, setColorMode] = useColorMode();

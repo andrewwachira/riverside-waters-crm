@@ -7,10 +7,11 @@ import { editClientData } from '@/actions/server';
 import Error from '@/components/Modals/Error';
 import Success from '@/components/Modals/Success';
 import { useRouter } from 'next/navigation';
+import { validateKenyanPhone } from '@/lib/utils/phone';
 import DatePicker from '@/components/FormElements/DatePicker/DatePicker'
 
 function EditClientInfo({params}) {
-  const {register,formState:errors,handleSubmit,setValue} = useForm();
+  const {register,formState:{errors},handleSubmit,setValue} = useForm();
   const [loading,setLoading] = useState(false);
   const [fetchError,setFetchError] = useState(false);
   const [updateError,setUpdateError] = useState(false);
@@ -33,8 +34,10 @@ function EditClientInfo({params}) {
         setValue("phoneNumber",res.client.phoneNumber);
         setValue("county",res.client.county);
         setValue("residence",res.client.residence);
-        setValue("contactName",res.client.contactName);
-        setValue("contactCell",res.client.contactCell);
+        // The API returns the raw client record, where the contact lives under contactPerson.
+        // Reading contactName/contactCell here loaded blanks, and saving then erased the contact.
+        setValue("contactName",res.client.contactPerson?.name ?? "");
+        setValue("contactCell",res.client.contactPerson?.phoneNumber ?? "");
         setDoi(res.client.dateOfInstallation);
       }else{
         setFetchError(res.error);
@@ -109,7 +112,7 @@ function EditClientInfo({params}) {
                     </div>
                     <div className="mb-4.5">
                         <label className="mb-3 block text-sm font-medium text-black dark:text-white">Phone Number<span className="text-meta-1">*</span></label>
-                        <input name="phoneNumber" {...register("phoneNumber",{required:{value: /^\d{10,10}$/,message:"Enter phone Number as per the format"}})} placeholder="0720-123-123 " className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="number"/>
+                        <input name="phoneNumber" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0720 123 123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="number"/>
                         {errors.phoneNumber && <div className='text-rose-500'>{errors?.phoneNumber?.message}</div>}
                     </div>
                     <div className="mb-4.5">
@@ -129,7 +132,7 @@ function EditClientInfo({params}) {
                     </div>
                     <div className="mb-4.5">
                         <label className="mb-3 block text-sm font-medium text-black dark:text-white">Contact Person Phone Number</label>
-                        <input name="contactCell" {...register("contactCell")}  placeholder="0720-123-123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactCell && "border-danger"}`} type="tel"/>
+                        <input name="contactCell" {...register("contactCell",{validate:(v)=> !v || validateKenyanPhone(v)})}  placeholder="0720 123 123 (optional)" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactCell && "border-danger"}`} type="tel"/>
                         {errors.contactCell && <div className='text-rose-500'>{errors?.contactCell?.message}</div>}
                     </div>
                     <div className="mb-4.5">

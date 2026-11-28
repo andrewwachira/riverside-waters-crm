@@ -4,20 +4,22 @@ import System from "@/lib/db/models/System";
 import  {auth} from "@/auth";
 import User from "@/lib/db/models/User";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
     try {
         const session = await auth();
-        if(!session.user){
-            throw new Error("Admin Login required");
+        if(!session?.user){
+            return res.json({ error: "Admin Login required" }, { status: 401 });
         }
         await db.connect();
-        const system = await System.findOne();
-        const users = await User.find();
-        await db.disconnect();
+        // Never send password hashes, reset tokens or the stored rootAdmin credentials to the browser
+        const system = await System.findOne().select("-rootAdmin");
+        const users = await User.find().select("name image isSuperAdmin");
         return res.json({system,users});
 
     } catch (error) {
+        console.error("getSettings failed:", error);
         return res.json({ error: 'Internal Server Error' }, { status: 500 });
     }
-   
 }

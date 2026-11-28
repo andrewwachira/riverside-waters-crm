@@ -3,14 +3,27 @@ import { useForm } from 'react-hook-form';
 import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { sendResetLink } from '@/actions/server';
 
 function ForgotPassword() {
-    const {handleSubmit,register,formState:errors} = useForm();
+    const {handleSubmit,register,formState:{errors}} = useForm();
     const [message,setMessage] = useState(null);
+    const [error,setError] = useState(null);
     const [loading,setLoading] = useState(false);
 
     const handleForgotPassword =  async({email}) => {
-        await sendResestLink();
+        setLoading(true);
+        setMessage(null);
+        setError(null);
+        try {
+            const res = await sendResetLink(email);
+            if(res.status === 200) setMessage(res.message);
+            else setError(res.message);
+        } catch (err) {
+            setError("We couldn't send the reset email right now. Please try again in a few minutes.");
+        } finally {
+            setLoading(false);
+        }
     }
   return (   
     <main className="flex min-h-screen flex-col justify-between p-8">
@@ -25,6 +38,7 @@ function ForgotPassword() {
                     <div className="w-full p-4 sm:p-12.5 xl:p-17.5">
                         <h2 className="mb-9 text-2xl font-bold text-black  sm:text-title-xl2">Forgot Password</h2>
                         {message && <div className="w-fit border border-green-600 rounded-md m-auto my-3 bg-green-200 p-3 text-green-800">{message}</div>}
+                        {error && <div className="w-fit border border-rose-600 rounded-md m-auto my-3 bg-rose-200 p-3 text-rose-800">{error}</div>}
                         <form onSubmit={handleSubmit(handleForgotPassword)}>
                             <div className="mb-4">
                                 <label className="mb-2.5 block font-medium text-black "> Email </label>

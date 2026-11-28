@@ -23,16 +23,15 @@ function Page() {
 
     async function action(res) {
         if(res === 0){
-            const {status,message} = await changeClientStatus(id,setStatus);
+            // `set` comes from the URL as the string "true"/"false"; the server returns the saved value
+            const {status,message,error,isActive} = await changeClientStatus(id,setStatus);
+            setModalOpen(false);
             if(status === 200) {
-                setModalOpen(false);
-                toast.success(`Status changed successfully to ${setStatus === true ? "Active" : "Inactive"}`);
-                setMessage(message); 
-            }
-            if(status === 500) {
-                setModalOpen(false);
-                toast.error("Status Change not successfull");
+                toast.success(`Status changed successfully to ${isActive ? "Active" : "Inactive"}`);
                 setMessage(message);
+            } else {
+                toast.error("Status Change not successfull");
+                setMessage(error || "Status change failed for an unknown reason.");
             }
         }else{
             onRequestClose();

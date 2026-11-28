@@ -1,11 +1,11 @@
 import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import React from 'react'
-import Calendar from '@/components/Calender'
+import SchedulerView from '@/components/Scheduler/SchedulerView'
 
 function Scheduler() {
   return (
     <DefaultLayout>
-        <Calendar></Calendar>
+        <SchedulerView />
     </DefaultLayout>
   )
 }

@@ -9,10 +9,11 @@ import avatar from "../../../../../public/images/avatar.png";
 import {UploadDropzone} from "@/lib/utils/uploadthing";
 import { editUserProfile,changeProfilePic } from '@/actions/server';
 import toast from 'react-hot-toast';
+import { normalizeKenyanPhone, validateKenyanPhone } from '@/lib/utils/phone';
 
 
 function EditProfile() {
-  const {register,handleSubmit,formState:errors, setValue} = useForm();
+  const {register,handleSubmit,formState:{errors}, setValue} = useForm();
   const router = useRouter();
   const [image,setImage] =  useState();
   const [email,setEmail] =  useState();
@@ -27,7 +28,9 @@ function EditProfile() {
       let data = await res.json();
       setLoading(false);
       setValue("name",data.name);
-      setValue("phoneNumber","0"+data.phoneNumber);
+      // Show the stored 254XXXXXXXXX number in the familiar 07XX format; it is converted back on save
+      const phone = normalizeKenyanPhone(data.phoneNumber);
+      setValue("phoneNumber", phone ? "0" + phone.slice(3) : data.phoneNumber);
       setValue("email",data.email);
       setValue("bio",data.bio);
       setEmail(data.email);
@@ -100,7 +103,8 @@ function EditProfile() {
                       <label className="mb-3 block text-sm font-medium text-black dark:text-white" htmlFor="phoneNumber" >
                         Phone Number {loading &&  <div className="cssLoader"></div>}
                       </label>
-                      <input {...register("phoneNumber",{required:{value: /^\d{10,10}$/,message:"Enter phone Number as per the format"}})}  className="w-full rounded border border-stroke bg-gray px-4.5 py-3 text-black focus:border-primary focus-visible:outline-none dark:border-strokedark dark:bg-meta-4 dark:text-white dark:focus:border-primary" type="text" name="phoneNumber" id="phoneNumber" placeholder="Phone Number" />
+                      <input {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})}  className="w-full rounded border border-stroke bg-gray px-4.5 py-3 text-black focus:border-primary focus-visible:outline-none dark:border-strokedark dark:bg-meta-4 dark:text-white dark:focus:border-primary" type="tel" name="phoneNumber" id="phoneNumber" placeholder="0712 345 678" />
+                      {errors.phoneNumber && (<div className="text-rose-500">{errors.phoneNumber.message}</div>)}
                     </div>
                   </div>
 

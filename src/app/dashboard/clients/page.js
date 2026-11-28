@@ -11,7 +11,7 @@ import FilterByYear from '@/components/Layouts/FilterByYear';
 function Clients() {
   const [loading,setLoading] = useState(false);
   const [error,setError] = useState(false);
-  const [searchTxt,setSearchTxt] = useState(null);
+  const [searchTxt,setSearchTxt] = useState("");
   const [search,setSearch] = useState(false);
   const [clients,setClients] = useState([]);
   const [numClients,setNumClients] = useState(0);
@@ -22,46 +22,64 @@ function Clients() {
   const [year,setYear] = useState(new Date().getFullYear());
   const [fbyClients,setFbyClients] = useState([]);
 
+  // Loads the paged list or the year view. Skipped while search results are shown.
+  // `cancelled` drops responses that arrive after the user has already moved on.
   useEffect(()=>{
-    if(!filterType || filterType === "none"){
-      async function getClientList() {
-        setLoading(true)
-        const {clients,numClients} = await getClients2(Number(page),Number(limit));
-        if(clients?.length > 0 && numClients)setLoading(false);
-        setClients(clients);
-        setNumClients(numClients);
-      }
-    getClientList();
-    }
-    if(filterType === "year"){
-      async function filterByYear() {
-        setLoading(true);
-        const {clients} = await getClients3(Number(year));
-        if(clients?.length > 0 ){
-          setLoading(false);
-          setFbyClients(clients);
+    if(search) return;
+    let cancelled = false;
+    async function load() {
+      setLoading(true);
+      setError(false);
+      try {
+        if(filterType === "year"){
+          const res = await getClients3(Number(year));
+          if(cancelled) return;
+          setFbyClients(res?.clients || []);
+          if(res?.error) setError(res.error);
+        } else {
+          const res = await getClients2(Number(page),Number(limit));
+          if(cancelled) return;
+          setClients(res?.clients || []);
+          setNumClients(res?.numClients || 0);
+          if(res?.error) setError(res.error);
         }
-        else{
-          setLoading(false);setFbyClients([]);
-        } 
+      } catch (err) {
+        if(!cancelled) setError("Could not load clients. Please refresh the page.");
+      } finally {
+        if(!cancelled) setLoading(false);
       }
-      filterByYear();
-   }
-  },[limit, page,filterType,year])
+    }
+    load();
+    return () => { cancelled = true; };
+  },[limit, page, filterType, year, search])
 
   const searchFunc = async(text) => {
       setLoading(true);
-      const {searchResults} = await searchClient(text.charAt(0).toUpperCase() + text.slice(1),);
-      if(searchResults.length > 0){
-        setError(false);
+      setSearch(true);
+      try {
+        const res = await searchClient(text);
+        if(res?.error){
+          setError(res.error);
+          setClients([]);
+        } else if(!res?.searchResults?.length){
+          setClients([]);
+          setError("The search did not yield any results, clear your search and try again.");
+        } else {
+          setError(false);
+          setClients(res.searchResults);
+        }
+      } catch (err) {
+        setError("The search failed. Please try again.");
+      } finally {
         setLoading(false);
-        setSearch(true);
-        setClients(searchResults);
-      }else{
-        setLoading(false);
-        setSearch(true);
-        setError("The search did not yield any results,clear your search and try again.");
       }
+  }
+
+  // Back to the normal list without reloading the whole page
+  const clearSearch = () => {
+    setSearchTxt("");
+    setError(false);
+    setSearch(false);
   }
 
   return (
@@ -90,7 +108,7 @@ function Clients() {
                 Filter
               </span>
             </div>
-            <select onChange={(e)=>setFilterType(e.target.value)}className={showOptions ? "block" : "hidden"}>
+            <select onChange={(e)=>{ setFilterType(e.target.value); setPage(1); }}className={showOptions ? "block" : "hidden"}>
               <option value="" className="border bg-slate-100 p-3">Filter by...</option>
               <option value="year" className="border bg-slate-100 p-3">Filter by Year</option>
               <option value="none" className="border bg-slate-100 p-3">No Filter</option>
@@ -100,15 +118,15 @@ function Clients() {
       </div>
 
       <div className='grid lg:grid-cols-2 justify-between mb-4 items-center'>
-        <form className='flex  items-center h-16'>
+        <form className='flex  items-center h-16' onSubmit={(e)=>{ e.preventDefault(); if(searchTxt.trim()) searchFunc(searchTxt); }}>
             <svg width="47" height="48.5" className='bg-white rounded-l-lg' viewBox="0 0 15 15" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M10 6.5C10 8.433 8.433 10 6.5 10C4.567 10 3 8.433 3 6.5C3 4.567 4.567 3 6.5 3C8.433 3 10 4.567 10 6.5ZM9.30884 10.0159C8.53901 10.6318 7.56251 11 6.5 11C4.01472 11 2 8.98528 2 6.5C2 4.01472 4.01472 2 6.5 2C8.98528 2 11 4.01472 11 6.5C11 7.56251 10.6318 8.53901 10.0159 9.30884L12.8536 12.1464C13.0488 12.3417 13.0488 12.6583 12.8536 12.8536C12.6583 13.0488 12.3417 13.0488 12.1464 12.8536L9.30884 10.0159Z" fill="currentColor" fillRule="evenodd" clipRule="evenodd"></path>
             </svg>
-            <input onChange={(e)=>setSearchTxt(e.target.value)} type='search' className='w-full rounded-r-lg h-12 p-3' placeholder='search with first name'>
+            <input value={searchTxt} onChange={(e)=>setSearchTxt(e.target.value)} type='search' className='w-full rounded-r-lg h-12 p-3' placeholder='search by name, phone or residence'>
             
           </input>
-          <button type='button' onClick={()=> searchTxt && searchFunc(searchTxt)} className='flex w-fit justify-center rounded-md bg-primary p-3 mx-1 h-12 my-7 font-medium text-gray hover:bg-opacity-90'>Search</button>
-          { search && <button type='button' onClick={()=> window.location.reload()} className='flex w-fit justify-center rounded-md bg-rose-600 p-3 mx-1 h-12 my-7 font-medium text-gray hover:bg-opacity-90'>Clear</button>}
+          <button type='submit' className='flex w-fit justify-center rounded-md bg-primary p-3 mx-1 h-12 my-7 font-medium text-gray hover:bg-opacity-90'>Search</button>
+          { search && <button type='button' onClick={clearSearch} className='flex w-fit justify-center rounded-md bg-rose-600 p-3 mx-1 h-12 my-7 font-medium text-gray hover:bg-opacity-90'>Clear</button>}
         </form>
         {filterType === "year" ?
           <div className="flex mb-2 justify-end">
@@ -141,13 +159,14 @@ function Clients() {
         <div className="flex h-fit py-10 items-center justify-center bg-white dark:bg-black">
           <div className="h-16 w-16 animate-spin rounded-full border-4 border-solid border-primary border-t-transparent"></div>
         </div>
-       : clients.length < 1 ? 
+       // Year view first: it has its own (possibly empty) list and shouldn't depend on the paged list
+       : !search && filterType === "year" ?
+        <FilterByYear clients={fbyClients} year={year} />
+        :
+        clients.length < 1 ?
         <div className='rounded-md border border-rose-500 mb-5 w-full bg-rose-200'>
           <p className='p-5 text-center text-lg text-rose-700'>There are no clients registered yet.</p>
         </div>
-        :
-        !search && filterType === "year" ?
-        <FilterByYear clients={fbyClients} year={year} />
         :
         <div className="flex flex-col">
           <ClientsTableHeader/>

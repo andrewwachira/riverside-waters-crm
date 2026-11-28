@@ -1,45 +1,37 @@
 const mongoose = require("mongoose");
 
-const connection = {}
+// One connection is shared by every request on a server instance (and survives
+// hot reloads in dev via globalThis). It is opened once and then reused.
+const cached = globalThis._mongoose || (globalThis._mongoose = { promise: null });
 
 async function connect(){
-    try {
-        if(connection.isConnected){
-            console.log("already connected")
-            return
-        }
-        if(mongoose.connections.length > 0){
-            connection.isConnected = mongoose.connections[0].readyState;
-            if(connection.isConnected === 1){
-                console.log("used prev connection")
-                return
-            }
-            await mongoose.disconnect();
-        }
-        
-        const db = await mongoose.connect(process.env.MONGO_URI)
-        connection.isConnected = db.connections[0].readyState
-    } catch (error) {
-        console.log(error.message)
-        return error;
+    // 1 = connected: reuse it
+    if(mongoose.connection.readyState === 1){
+        return mongoose.connection;
     }
-    
+    // Share one in-flight connection attempt between concurrent requests
+    if(!cached.promise){
+        cached.promise = mongoose.connect(process.env.MONGO_URI).catch((error) => {
+            cached.promise = null; // let the next request try again
+            throw error;
+        });
+    }
+    try {
+        await cached.promise;
+    } catch (error) {
+        console.error("MongoDB connection failed:", error.message);
+        // Throw so callers fail fast instead of queries hanging for 10s and timing out
+        throw error;
+    }
+    return mongoose.connection;
 }
 
+// Intentionally a no-op. Closing the shared connection broke any other request
+// still using it (e.g. a delete right after the client page rendered). Mongoose
+// reconnects on its own if the connection drops, and serverless instances are
+// cleaned up by the platform. Existing calls are kept so nothing else must change.
 async function disconnect(){
-    try {
-        if(connection.isConnected){
-        if(process.env.NODE_ENV === "production"){
-            await mongoose.disconnect()
-            connection.isConnected = false;
-        }else{
-            console.log("not disconnected")
-        }
-        }
-    } catch (error) {
-        console.log(error.message);
-        return error;
-    }
+    return;
 }
 
 function convertClientDocToObj(doc){

@@ -7,9 +7,9 @@ export async function GET(request,{params}) {
     //the request arguement above seems not being used, do not remove it as the function wont work.
     try {
         const clientId = params.id;
-        const {user} = await auth();
+        const user = (await auth())?.user;
         if(!user){
-            return {message:"This operation is only possible if you are logged in as an admin",status:403};
+            return res.json({message:"This operation is only possible if you are logged in as an admin"},{status:401});
         }
         await db.connect();
         const client = await Client.findById(clientId);

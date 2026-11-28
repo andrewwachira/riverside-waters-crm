@@ -4,11 +4,14 @@ import Client from "@/lib/db/models/Client";
 import  {auth} from "@/auth";
 import Filter from "@/lib/db/models/Filter";
 
+// Per-request data (and the session check below must run on every call)
+export const dynamic = "force-dynamic";
+
 export async function GET() {
     try{
-        const {user} = await auth();
+        const user = (await auth())?.user;
         if(!user){
-            return {message:"This operation is only possible if you are logged in as an admin",status:403};
+            return res.json({message:"This operation is only possible if you are logged in as an admin"},{status:401});
         }
         await db.connect();
         const clients  = await Client.find({});
@@ -29,7 +32,8 @@ export async function GET() {
             return
         })
 
-        const filters = await Filter.find({});
+        // Oldest first: the calendar keeps the last record it sees per client, so this makes it the latest round
+        const filters = await Filter.find({}).sort({createdAt:1});
         const serFilters = [];
         filters.forEach(filter => {
             const serialized  = {

@@ -27,7 +27,7 @@ function FilterByYear({clients,year}) {
                     </div>
                     <ClientsTableHeader/>
                     {clientsInMonth.map((client,key) => (
-                        <div className={`grid grid-cols-3 sm:grid-cols-5 ${ key === clients.length - 1 ? "" : "border-b border-stroke dark:border-strokedark" }`} key={key}>
+                        <div className={`grid grid-cols-3 sm:grid-cols-5 ${ key === clientsInMonth.length - 1 ? "" : "border-b border-stroke dark:border-strokedark" }`} key={key}>
                             <div className="flex items-center gap-3 p-2.5 xl:p-5">
                                 <p className="text-black dark:text-white sm:block">
                                 {client.firstName + " " + client.lastName}

@@ -7,8 +7,15 @@ import { useForm } from "react-hook-form";
 import { login,getLoginDefaults} from "@/actions/server";
 import {useRouter} from "next/navigation";
 import { useSession,signIn} from "next-auth/react";
-import CryptoJS from "crypto-js";
 import toast from "react-hot-toast";
+
+const GOOGLE_ERRORS = {
+  GoogleDisabled: "Google sign-in is turned off. Please sign in with your email and password.",
+  GoogleNotRegistered: "No admin account uses this Google email. Sign up with email and password first, then you can use Google.",
+  GoogleNoEmail: "Google did not share a verified email address for this account.",
+  GoogleFailed: "Google sign-in failed. Please try again.",
+  AccessDenied: "Access denied.",
+};
 
 export default function SignIn(){
   const {register,handleSubmit,formState:{errors}} = useForm();
@@ -21,6 +28,12 @@ export default function SignIn(){
   const router = useRouter();
   const {status} = useSession();
   
+  // Show why a Google sign-in was refused (set by the signIn callback in src/auth)
+  useEffect(()=>{
+    const code = new URLSearchParams(window.location.search).get("error");
+    if(code) setError(GOOGLE_ERRORS[code] || "Sign-in failed. Please try again.");
+  },[])
+
   useEffect(()=>{
     const getSystemData = async ()=> {
         setGoogleLoading(true);
@@ -36,14 +49,17 @@ export default function SignIn(){
       getSystemData();
     if(status === "authenticated"){
       toast.success("Login successfull",{position:"top-center",duration: 2000,});
-      router.push("/dashboard");
+      // Return to the dashboard page the middleware sent us from (only same-site dashboard paths)
+      const callbackUrl = new URLSearchParams(window.location.search).get("callbackUrl");
+      router.push(callbackUrl && /^\/dashboard(\/|\?|$)/.test(callbackUrl) ? callbackUrl : "/dashboard");
     }
   },[status,router])
 
   const handleSignIn = async ({email,password}) => {
-    const pass = CryptoJS.AES.encrypt(password, "You bleed just to know you're alive").toString();
+    // Sent as-is: HTTPS protects it in transit (a key embedded in this page would add no protection)
     setLoading(true);
-    const result = await login(email,pass);
+    setError(null);
+    const result = await login(email,password);
     if(result.status !== 200){
       setError(result.message);
     }else{

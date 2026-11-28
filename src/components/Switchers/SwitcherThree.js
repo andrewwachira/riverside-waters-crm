@@ -14,9 +14,13 @@ const SwitcherThree = ({enableGoogleSignin,defaultChoice}) => {
             type="checkbox"
             id="toggle3"
             className="sr-only"
-            onChange={() => {
-              setEnabled(!enabled);
-              enableGoogleSignin(!enabled)
+            checked={!!enabled}
+            onChange={async () => {
+              const next = !enabled;
+              setEnabled(next);
+              // Flip back if the server refused the change (e.g. not the Root admin)
+              const ok = await enableGoogleSignin?.(next);
+              if (ok === false) setEnabled(!next);
             }}
           />
           <div className="block h-8 w-14 rounded-full bg-meta-9 dark:bg-[#5A616B]"></div>

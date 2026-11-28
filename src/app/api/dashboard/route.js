@@ -3,14 +3,24 @@ import Client from "@/lib/db/models/Client";
 import User from "@/lib/db/models/User";
 import Filter from '@/lib/db/models/Filter';
 import db from "@/lib/db";
+import { auth } from "@/auth";
+
+// Without this, Next.js runs this GET once at build time and serves that frozen
+// JSON until the next deploy - which is why the dashboard always showed stale data.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export async function GET(){
     try {
+        const session = await auth();
+        if(!session?.user){
+            return res.json({ error: "Admin Login required" }, { status: 401 });
+        }
         await db.connect();
         const numClients = await Client.countDocuments();
         const clients = await Client.find({});
         const numAdmins = await User.countDocuments();
-        const admins = await User.find({});
+        const admins = await User.find({}).select("name image"); // only what the dashboard shows
         const filters = await Filter.countDocuments();
         const currentDate = new Date();
         const pastFilters = await Filter.find({
@@ -92,8 +102,8 @@ export async function GET(){
             upcomingFilters:cleanFutureFilters,
             numUpcomingFilters: futureFilters.length,
         }
-        await db.disconnect();
-        return res.json({message:"Success",payload:data});
+        // no-store: neither the browser nor Vercel's CDN may keep a copy
+        return res.json({message:"Success",payload:data},{headers:{"Cache-Control":"no-store, max-age=0"}});
     } catch (error) {
         console.log(error);
         return res.json({status:500,error});

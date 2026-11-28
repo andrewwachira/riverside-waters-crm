@@ -27,7 +27,8 @@ const DropdownUser = () => {
           {session?.data?.user?.name}
           </span>
           <span className="block text-xs">
-            {session?.user?.isSuperAdmin ? "Root Admin" : "Sub Admin"}
+            {/* useSession() returns { data, status }: the user is under data */}
+            {session?.data?.user?.isSuperAdmin ? "Root Admin" : "Sub Admin"}
           </span>
         </span>
 
