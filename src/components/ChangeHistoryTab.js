@@ -1,98 +1,92 @@
 'use client';
 import React, { useState } from 'react';
+import { Icon, fadeUp } from '@/components/ui';
 
+const NAMES = { u3: 'Ultra 3', ro: 'Reverse Osmosis', pc: 'Post Carbon', rc: 'Remineralizing Cartilage' };
+const fmt = (d) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi' }) : '-';
+const roundName = (f) => f.changeCycle === 'Installation' ? 'Installation' : `Filter change ${f.changeCycleIndex ?? f.changeCycle}`;
+
+// Replacement rounds for a client, newest first, as a timeline with expandable details
 function ChangeHistoryTab({ filterInfo }) {
-  const [openIndex, setOpenIndex] = useState(null);
-
-  const handleShowHistory = (index) => {
-    setOpenIndex((prev) => (prev === index ? null : index));
-  };
+  const [openId, setOpenId] = useState(null);
+  const rounds = [...(filterInfo || [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const anim = fadeUp(5);
 
   return (
-    <div className="rounded-sm border border-stroke bg-white px-5 mb-7 pb-2.5 pt-6 shadow-default dark:border-strokedark dark:bg-boxdark sm:px-7.5 xl:pb-1 w-full">
-      <h4 className="mb-6 text-xl font-semibold text-black dark:text-white">Replacement History</h4>
-      <div className='w-full mb-6'>
-        <div className="grid grid-cols-5 rounded-sm bg-gray-2 dark:bg-meta-4 w-full">
-          <div className="p-2.5 border-b border-stroke">
-            <h5 className="text-sm font-medium uppercase xsm:text-base">Date</h5>
-          </div>
-          <div className="p-2.5 border-b border-stroke">
-            <h5 className="text-sm font-medium uppercase xsm:text-base">Change Round</h5>
-          </div>
-          <div className="p-2.5 border-b border-stroke">
-            <h5 className="text-sm font-medium uppercase xsm:text-base">Filters Changed</h5>
-          </div>
-          <div className="p-2.5 border-b border-stroke">
-            <h5 className="text-sm font-medium uppercase xsm:text-base">Comments</h5>
-          </div>
-          <div className="p-2.5 border-b border-stroke">
-            <h5 className="text-sm font-medium uppercase xsm:text-base">Action</h5>
-          </div>
+    <section style={anim.style} className={`${anim.className} rounded-2xl border border-stroke bg-white p-5 shadow-default dark:border-strokedark dark:bg-boxdark sm:p-6`}>
+      <div className="mb-5 flex items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary dark:bg-primary/20"><Icon name="refresh" /></span>
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-black dark:text-white">
+            Replacement history
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{rounds.length}</span>
+          </h2>
+          <p className="text-sm text-body dark:text-bodydark">Every installation and filter change, newest first</p>
         </div>
-
-        {filterInfo?.map((filter, index) => (
-          <div key={filter._id} className='w-full mb-6'>
-            <div className={`grid grid-cols-5 rounded-sm bg-white dark:bg-meta-4 w-full`}>
-              <div className="border-b border-stroke flex items-center justify-start p-2.5">
-                <p className="text-black">{new Date(filter.updatedAt).toDateString()}</p>
-              </div>
-              <div className="border-b border-stroke flex items-center justify-start p-2.5">
-                <p className="text-black">{filter.changeCycle}</p>
-              </div>
-              <div className="border-b border-stroke flex items-center justify-start p-2.5">
-                <p className="text-black">
-                  {filter?.filtersChanged?.map((item, i) => (
-                    <span key={i} className='mx-1'>{item}</span>
-                  ))}
-                </p>
-              </div>
-              <div className="border-b border-stroke flex items-center justify-start p-2.5">
-                <p className="text-black">{filter.comments || "_"}</p>
-              </div>
-              <div className="border-b border-stroke flex items-center justify-start p-2.5">
-                <button className="text-blue-500 underline" onClick={() => handleShowHistory(index)}>
-                  {openIndex === index ? "Collapse" : "Show"} Change History
-                </button>
-              </div>
-            </div>
-
-            <div className={`transition-all duration-300 ease-in-out overflow-hidden ${openIndex === index ? 'max-h-[1000px] opacity-100' : 'max-h-0 opacity-0'}`}>
-              <div className="rounded-sm bg-gray-2 dark:bg-meta-4 w-full">
-                <div className="p-2.5 border-b border-stroke">
-                  <h5 className="text-sm font-medium text-center uppercase xsm:text-base">
-                    Filter Change History ({new Date(filter.updatedAt).toDateString()})
-                  </h5>
-                </div>
-                <div className="grid grid-cols-3 rounded-sm bg-white dark:bg-meta-4 w-full">
-                  <div className="p-2.5 border-b border-stroke">
-                    <h5 className="text-sm font-medium uppercase xsm:text-base">Filter Name</h5>
-                  </div>
-                  <div className="p-2.5 border-b border-stroke">
-                    <h5 className="text-sm font-medium uppercase xsm:text-base">Previous Date</h5>
-                  </div>
-                  <div className="p-2.5 border-b border-stroke">
-                    <h5 className="text-sm font-medium uppercase xsm:text-base">Next Date</h5>
-                  </div>
-                </div>
-                {filter.filterChangeHistory.map((item, i) => (
-                  <div key={i} className="grid grid-cols-3 rounded-sm bg-white dark:bg-meta-4 w-full">
-                    <div className="border-b border-stroke flex items-start justify-start p-2.5">
-                      <p className="text-black">{item.filterName}</p>
-                    </div>
-                    <div className="border-b border-stroke flex items-start justify-start p-2.5">
-                      <p className="text-black">{new Date(item.prevDate).toDateString()}</p>
-                    </div>
-                    <div className="border-b border-stroke flex items-start justify-start p-2.5">
-                      <p className="text-black">{new Date(item.nextDate).toDateString()}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        ))}
       </div>
-    </div>
+
+      {!rounds.length ? (
+        <p className="rounded-xl border border-dashed border-stroke px-6 py-8 text-center text-sm dark:border-strokedark">No replacements recorded yet.</p>
+      ) : (
+        <ol className="relative ml-2 border-l-2 border-stroke dark:border-strokedark">
+          {rounds.map((round, i) => {
+            const open = openId === round._id;
+            return (
+              <li key={round._id} className="mb-5 ml-6 last:mb-0">
+                <span className={`absolute -left-[9px] mt-1.5 h-4 w-4 rounded-full border-2 border-white dark:border-boxdark ${i === 0 ? 'bg-primary' : 'bg-body/40'}`} aria-hidden="true" />
+                <div className="rounded-xl border border-stroke p-4 transition hover:shadow-md dark:border-strokedark">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-black dark:text-white">{fmt(round.createdAt)}</span>
+                    <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">{roundName(round)}</span>
+                    {i === 0 && <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">Current</span>}
+                    {round.filterChangeHistory?.length > 0 && (
+                      <button type="button" onClick={() => setOpenId(open ? null : round._id)} aria-expanded={open}
+                        className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-primary transition hover:bg-primary/10">
+                        {open ? 'Hide dates' : 'Show dates'}
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className={`h-4 w-4 transition-transform duration-300 ${open ? 'rotate-180' : ''}`} aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(round.filtersChanged || []).map((code) => (
+                      <span key={code} className="rounded-md bg-gray-2 px-2 py-0.5 text-xs font-medium text-black dark:bg-meta-4 dark:text-white">{NAMES[code] || code}</span>
+                    ))}
+                  </div>
+                  {round.comments && <p className="mt-2 text-sm text-body dark:text-bodydark">&ldquo;{round.comments}&rdquo;</p>}
+
+                  <div className={`grid transition-all duration-300 ease-in-out ${open ? 'mt-3 grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+                    <div className="overflow-hidden">
+                      <div className="overflow-x-auto rounded-lg border border-stroke dark:border-strokedark">
+                        <table className="w-full min-w-[420px] text-left text-sm">
+                          <thead>
+                            <tr className="bg-gray-2 text-xs uppercase tracking-wide text-body dark:bg-meta-4 dark:text-bodydark">
+                              <th className="px-3 py-2 font-semibold">Filter</th>
+                              <th className="px-3 py-2 font-semibold">Previous date</th>
+                              <th className="px-3 py-2 font-semibold">Next date</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stroke dark:divide-strokedark">
+                            {(round.filterChangeHistory || []).map((item, j) => (
+                              <tr key={j}>
+                                <td className="px-3 py-2 font-medium text-black dark:text-white">{NAMES[item.filterName] || item.filterName}</td>
+                                <td className="px-3 py-2">{fmt(item.prevDate)}</td>
+                                <td className="px-3 py-2">{fmt(item.nextDate)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
   );
 }
 
