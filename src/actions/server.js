@@ -100,9 +100,10 @@ export const login = async (email,password) => {
 export const getLoginDefaults = async () => {
     try {
         await db.connect();
-        const system = await System.findOne().select("googleSignIn adminAccounts");
-        const users = await User.collection.countDocuments();
-        return ({status:200,system,users});
+        // Plain values only: a Mongoose document can't be passed to a client component
+        const system = await System.findOne().select("googleSignIn adminAccounts -_id").lean();
+        const users = await User.countDocuments();
+        return ({status:200, system: system ? {googleSignIn: !!system.googleSignIn, adminAccounts: system.adminAccounts} : null, users});
     } catch (error) {
         return ({status:500,error:error.message})
     }
@@ -718,6 +719,24 @@ export const getClients2 = async (pageNum,limit) => {
             Client.countDocuments(),
             // A stable order, so clients don't repeat or vanish between pages
             Client.find({}).sort({createdAt:-1, _id:-1}).skip((page - 1) * perPage).limit(perPage).lean(),
+        ]);
+        return {clients: result.map(serializeClient), numClients};
+    } catch (error) {
+        return {status:500, error:error.message, clients:[], numClients:0};
+    }
+}
+// /dashboard/clients?view=nofilters - clients with no filter record at all (newest first)
+export const getClientsWithoutFilters = async (pageNum, limit) => {
+    try {
+        if(!(await auth())?.user) return {...notSignedIn(), clients:[], numClients:0};
+        const perPage = Math.min(Math.max(parseInt(limit, 10) || 25, 1), 100);
+        const page = Math.max(parseInt(pageNum, 10) || 1, 1);
+        await db.connect();
+        const withFilters = await Filter.distinct("clientId");
+        const query = {_id: {$nin: withFilters}};
+        const [numClients, result] = await Promise.all([
+            Client.countDocuments(query),
+            Client.find(query).sort({createdAt:-1, _id:-1}).skip((page - 1) * perPage).limit(perPage).lean(),
         ]);
         return {clients: result.map(serializeClient), numClients};
     } catch (error) {

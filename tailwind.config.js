@@ -309,8 +309,19 @@ module.exports = withUt({
           "0%, 100%": { transform: "translateY(100%)" },
           "50%": { transform: "translateY(0)" },
         },
+        // Content easing into place (dashboard cards and panels)
+        "fade-up": {
+          "0%": { opacity: "0", transform: "translateY(8px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        // Moving highlight on skeleton placeholders while data loads
+        shimmer: {
+          "100%": { transform: "translateX(100%)" },
+        },
       },
       animation: {
+        "fade-up": "fade-up 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both",
+        shimmer: "shimmer 1.4s infinite",
         linspin: "linspin 1568.2353ms linear infinite",
         easespin: "easespin 5332ms cubic-bezier(0.4, 0, 0.2, 1) infinite both",
         "left-spin":

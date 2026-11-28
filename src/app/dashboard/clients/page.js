@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
 import Link from 'next/link';
-import { getClients2,getClients3,searchClient} from '@/actions/server';
+import { getClients2,getClients3,searchClient,getClientsWithoutFilters} from '@/actions/server';
 import ClientList from '@/components/Pagination/ClientListPagination';
 import ClientsTableHeader from '@/components/Tables/ClientsTableHeader';
 import FilterByYear from '@/components/Layouts/FilterByYear';
@@ -22,6 +22,11 @@ function Clients() {
   const [year,setYear] = useState(new Date().getFullYear());
   const [fbyClients,setFbyClients] = useState([]);
 
+  // The dashboard's "No filter info" card links here with ?view=nofilters
+  useEffect(()=>{
+    if(new URLSearchParams(window.location.search).get("view") === "nofilters") setFilterType("nofilters");
+  },[])
+
   // Loads the paged list or the year view. Skipped while search results are shown.
   // `cancelled` drops responses that arrive after the user has already moved on.
   useEffect(()=>{
@@ -37,7 +42,10 @@ function Clients() {
           setFbyClients(res?.clients || []);
           if(res?.error) setError(res.error);
         } else {
-          const res = await getClients2(Number(page),Number(limit));
+          // "nofilters": clients with no filter record (linked from the dashboard)
+          const res = filterType === "nofilters"
+            ? await getClientsWithoutFilters(Number(page),Number(limit))
+            : await getClients2(Number(page),Number(limit));
           if(cancelled) return;
           setClients(res?.clients || []);
           setNumClients(res?.numClients || 0);
@@ -97,7 +105,7 @@ function Clients() {
           </Link>
       </div>
       <div className='lg:flex justify-between cursor-pointer'>
-          <div  className="mb-6 text-xl text-center font-semibold text-black dark:text-white">Total clients in the System: {numClients}</div>
+          <div  className="mb-6 text-xl text-center font-semibold text-black dark:text-white">{filterType === "nofilters" ? `Clients with no filter information: ${numClients}` : `Total clients in the System: ${numClients}`}</div>
 
           <div className='flex rounded-md px-4 py-2 mb-4 hover:opacity-90 flex w-fit text-gray-500'>
             <div className="flex"onClick={()=>setShowOptions(!showOptions)}>
@@ -108,9 +116,10 @@ function Clients() {
                 Filter
               </span>
             </div>
-            <select onChange={(e)=>{ setFilterType(e.target.value); setPage(1); }}className={showOptions ? "block" : "hidden"}>
+            <select value={filterType || ""} onChange={(e)=>{ setFilterType(e.target.value); setPage(1); }}className={showOptions || filterType === "nofilters" ? "block" : "hidden"}>
               <option value="" className="border bg-slate-100 p-3">Filter by...</option>
               <option value="year" className="border bg-slate-100 p-3">Filter by Year</option>
+              <option value="nofilters" className="border bg-slate-100 p-3">Missing filter info</option>
               <option value="none" className="border bg-slate-100 p-3">No Filter</option>
             </select>
           </div>
@@ -148,7 +157,7 @@ function Clients() {
       </div>
       <div className={`rounded-sm border border-stroke bg-white ${filterType === "year" ? "p-0 shadow-default dark:border-strokedark dark:bg-boxdark" :  "px-5 pb-2.5 pt-6 shadow-default dark:border-strokedark dark:bg-boxdark sm:px-7.5 xl:pb-1"}`}>
         <h4 className={`${filterType === "year" ? "hidden" : "mb-6 text-xl font-semibold text-black dark:text-white"}`}>
-          All Clients
+          {filterType === "nofilters" ? "Clients with no filter information" : "All Clients"}
         </h4>
 
         { error ?

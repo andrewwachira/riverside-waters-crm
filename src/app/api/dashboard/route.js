@@ -2,14 +2,31 @@ import { NextResponse as res } from 'next/server'
 import Client from "@/lib/db/models/Client";
 import User from "@/lib/db/models/User";
 import Filter from '@/lib/db/models/Filter';
+import MessageLog from '@/lib/db/models/MessageLog';
 import db from "@/lib/db";
 import { auth } from "@/auth";
+import { latestFilterRecords, buildReminderRows } from '@/lib/queue/reminders';
 
 // Without this, Next.js runs this GET once at build time and serves that frozen
 // JSON until the next deploy - which is why the dashboard always showed stale data.
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+const LIST_LIMIT = 15;   // rows per dashboard list; the Scheduler has the full picture
+const DUE_SOON_DAYS = 30;
+
+// Start of the current month in Kenyan time, as a UTC Date
+function startOfKenyanMonth(now = new Date()) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit" })
+        .formatToParts(now).map((p) => [p.type, p.value]));
+    return new Date(`${parts.year}-${parts.month}-01T00:00:00+03:00`);
+}
+const kenyanMonthKey = (date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit" }).format(date);
+
+/**
+ * Dashboard summary. Counts are per *filter* (u3/ro/pc/rc) or per *client*, using each
+ * client's latest replacement round only - the same rules as the Scheduler and reminders.
+ */
 export async function GET(){
     try {
         const session = await auth();
@@ -17,96 +34,56 @@ export async function GET(){
             return res.json({ error: "Admin Login required" }, { status: 401 });
         }
         await db.connect();
-        const numClients = await Client.countDocuments();
-        const clients = await Client.find({});
-        const numAdmins = await User.countDocuments();
-        const admins = await User.find({}).select("name image"); // only what the dashboard shows
-        const filters = await Filter.countDocuments();
-        const currentDate = new Date();
-        const pastFilters = await Filter.find({
-            $or: [
-                { u3_ChangeDate: { $lt: currentDate } },  // u3_ChangeDate before today
-                { ro_ChangeDate: { $lt: currentDate } },  // ro_ChangeDate before today
-                { pc_ChangeDate: { $lt: currentDate } },  // pc_ChangeDate before today
-                { rc_ChangeDate: { $lt: currentDate } }   // rc_ChangeDate before today
-            ]
-        }).populate("clientId","firstName lastName residence");
-        const futureFilters = await Filter.find({
-            $or: [
-                { u3_ChangeDate: { $gt: currentDate } },  // u3_ChangeDate before today
-                { ro_ChangeDate: { $gt: currentDate } },  // ro_ChangeDate before today
-                { pc_ChangeDate: { $gt: currentDate } },  // pc_ChangeDate before today
-                { rc_ChangeDate: { $gt: currentDate } }   // rc_ChangeDate before today
-            ]
-        }).populate("clientId","firstName lastName residence");
 
-        // Process the filters and only include future dates
-        const cleanFutureFilters = futureFilters.map(filter=> {
-            // Create an array of date fields
-            const dateFields = [
-                { key: 'ultra 3', value: filter.u3_ChangeDate },
-                { key: 'reverse osmosis', value: filter.ro_ChangeDate },
-                { key: 'post carbon', value: filter.pc_ChangeDate },
-                { key: 'remineralizing cartilage', value: filter.rc_ChangeDate }
-            ];
-            // Filter out the dates that are in the future
-            const futureDates = dateFields.filter(dateField => dateField.value > currentDate);
-            // If there are no future dates, return null to exclude this filter
-            if (!futureDates.length) return null;
-            // Construct a result object including only future dates
-            const result = {
-                _id: filter._id,
-                clientId: filter.clientId,
-                changeHistory: filter.changeHistory,
-                createdAt: filter.createdAt,
-                updatedAt: filter.updatedAt,
-                futureDates
-            };
-            return result;
-        });
+        const now = new Date();
+        const monthStart = startOfKenyanMonth(now);
+        const [totalClients, inactiveClients, clientIdsWithFilters, admins, records, smsThisMonth] = await Promise.all([
+            Client.countDocuments(),
+            Client.countDocuments({ isActive: false }),
+            Filter.distinct("clientId"),
+            User.find({}).select("name image isSuperAdmin").sort({ isSuperAdmin: -1, name: 1 }).lean(),
+            latestFilterRecords(),
+            MessageLog.aggregate([
+                { $match: { organisation: "rsw", createdAt: { $gte: monthStart } } },
+                { $group: { _id: "$status", n: { $sum: 1 } } },
+            ]),
+        ]);
+        const clientsWithoutFilters = await Client.countDocuments({ _id: { $nin: clientIdsWithFilters } });
 
+        const clients = await Client.find({ _id: { $in: records.map((r) => r.clientId) } })
+            .select("firstName lastName phoneNumber isActive").lean();
+        const clientsById = new Map(clients.map((c) => [String(c._id), c]));
+        // Inactive clients aren't followed up, so they're left out of the to-do lists
+        const rows = (await buildReminderRows(records, clientsById, { now })).filter((r) => r.clientActive && r.status !== "Replaced");
 
-        // Process the filters and only include past dates
-        const cleanPastFilters = pastFilters.map(filter=> {
-            // Create an array of date fields
-            const dateFields = [
-                { key: 'ultra 3', value: filter.u3_ChangeDate },
-                { key: 'reverse osmosis', value: filter.ro_ChangeDate },
-                { key: 'post carbon', value: filter.pc_ChangeDate },
-                { key: 'remineralizing cartilage', value: filter.rc_ChangeDate }
-            ];
-            // Filter out the dates that are in the past
-            const pastDates = dateFields.filter(dateField => dateField.value < currentDate);
-            // If there are no past dates, return null to exclude this filter
-            if (!pastDates.length) return null;
-            // Construct a result object including only past dates
-            const result = {
-                _id: filter._id,
-                clientId: filter.clientId,
-                changeHistory: filter.changeHistory,
-                createdAt: filter.createdAt,
-                updatedAt: filter.updatedAt,
-                pastDates
-            };
-            return result;
-        })
+        const overdue = rows.filter((r) => r.status === "Past due")
+            .sort((a, b) => b.daysUntil - a.daysUntil); // most recently expired first: the most actionable
+        const dueSoon = rows.filter((r) => r.daysUntil >= 0 && r.daysUntil <= DUE_SOON_DAYS); // already soonest first
+        const thisMonth = kenyanMonthKey(now);
+        const dueThisMonth = rows.filter((r) => kenyanMonthKey(new Date(r.dueDate)) === thisMonth);
+        const sms = Object.fromEntries(smsThisMonth.map((s) => [s._id, s.n]));
 
         const data = {
-            numClients,
-            clients,
-            admins,
-            numAdmins,
-            installations : filters,
-            numFiltersDue:pastFilters.length,
-            filtersDue : cleanPastFilters,
-            upcomingFilters:cleanFutureFilters,
-            numUpcomingFilters: futureFilters.length,
-        }
+            stats: {
+                totalClients,
+                inactiveClients,
+                clientsWithoutFilters,
+                overdueFilters: overdue.length,
+                overdueClients: new Set(overdue.map((r) => r.clientId)).size,
+                dueThisMonth: dueThisMonth.length,
+                dueSoon: dueSoon.length,
+                smsSentThisMonth: sms.Sent || 0,
+                smsFailedThisMonth: sms.Failed || 0,
+            },
+            dueSoon: dueSoon.slice(0, LIST_LIMIT),
+            overdue: overdue.slice(0, LIST_LIMIT),
+            admins: admins.map((a) => ({ _id: String(a._id), name: a.name, image: a.image || null, isSuperAdmin: !!a.isSuperAdmin })),
+            generatedAt: now.toISOString(),
+        };
         // no-store: neither the browser nor Vercel's CDN may keep a copy
         return res.json({message:"Success",payload:data},{headers:{"Cache-Control":"no-store, max-age=0"}});
     } catch (error) {
-        console.log(error);
-        return res.json({status:500,error});
+        console.error("Dashboard data failed:", error);
+        return res.json({ status: 500, error: "Could not load the dashboard. Please refresh." }, { status: 500 });
     }
-    
 }
