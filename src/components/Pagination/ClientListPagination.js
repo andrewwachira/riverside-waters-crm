@@ -3,39 +3,53 @@
 // Page controls for the clients list. Disabled states are derived from the
 // current page and total, so they can't drift out of sync.
 function ClientList({setPage,setLimit,page,limit,numClients}) {
-    const lastPage = Math.max(1, Math.ceil((Number(numClients) || 0) / (Number(limit) || 25)));
+    const total = Number(numClients) || 0;
+    const perPage = Number(limit) || 25;
+    const lastPage = Math.max(1, Math.ceil(total / perPage));
     const currentPage = Math.min(Math.max(Number(page) || 1, 1), lastPage);
     const atFirst = currentPage <= 1;
     const atLast = currentPage >= lastPage;
+    const from = total ? (currentPage - 1) * perPage + 1 : 0;
+    const to = Math.min(currentPage * perPage, total);
 
     const changeLimit = (value) => {
         setLimit(Number(value));
         setPage(1); // the old page number may not exist with a different page size
     };
 
+    // Page numbers to show: first, last, and a window around the current page
+    const pages = [...new Set([1, currentPage - 1, currentPage, currentPage + 1, lastPage])]
+        .filter((p) => p >= 1 && p <= lastPage).sort((a, b) => a - b);
+
+    const btn = "inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-2.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40";
+
     return (
-        <div className='flex items-center justify-end p-3 w-full'>
-           displaying <form className='mx-2' onSubmit={(e) => e.preventDefault()}>
-                <select value={limit} onChange={(e) => changeLimit(e.target.value)}>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={75}>75</option>
-                    <option value={100}>100</option>
+        <div className='mt-4 flex flex-col gap-3 text-sm sm:flex-row sm:items-center'>
+            <p className="text-body dark:text-bodydark">
+                Showing <span className="font-semibold text-black dark:text-white">{from}-{to}</span> of <span className="font-semibold text-black dark:text-white">{total}</span>
+            </p>
+            <label className="flex items-center gap-2 text-body dark:text-bodydark sm:ml-4">
+                Rows
+                <select value={perPage} onChange={(e) => changeLimit(e.target.value)}
+                    className="rounded-lg border border-stroke bg-transparent px-2 py-1.5 text-black outline-none focus:border-primary dark:border-strokedark dark:bg-boxdark dark:text-white">
+                    {[25, 50, 75, 100].map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>
-            </form> records
-            <p className='px-4 '>page {currentPage} of {lastPage}</p>
-            <div className='flex'>
-                <button type="button" onClick={() => setPage(currentPage - 1)} disabled={atFirst} aria-label="Previous page" className='px-2 disabled:cursor-not-allowed disabled:opacity-40'>
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="#63706B" className="size-6 inline">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
-                    </svg>
+            </label>
+            <nav className='flex items-center gap-1 sm:ml-auto' aria-label="Pagination">
+                <button type="button" onClick={() => setPage(currentPage - 1)} disabled={atFirst} aria-label="Previous page" className={`${btn} hover:bg-gray-2 dark:hover:bg-meta-4`}>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="h-4 w-4"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
                 </button>
-                <button type="button" onClick={() => setPage(currentPage + 1)} disabled={atLast} aria-label="Next page" className='px-2 disabled:cursor-not-allowed disabled:opacity-40'>
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="#63706B" className="size-6 inline">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
-                    </svg>
+                {pages.map((p, i) => (
+                    <span key={p} className="flex items-center gap-1">
+                        {i > 0 && p - pages[i - 1] > 1 && <span className="px-1 text-body">...</span>}
+                        <button type="button" onClick={() => setPage(p)} aria-current={p === currentPage ? "page" : undefined}
+                            className={`${btn} ${p === currentPage ? "bg-primary text-white shadow-sm" : "hover:bg-gray-2 dark:hover:bg-meta-4"}`}>{p}</button>
+                    </span>
+                ))}
+                <button type="button" onClick={() => setPage(currentPage + 1)} disabled={atLast} aria-label="Next page" className={`${btn} hover:bg-gray-2 dark:hover:bg-meta-4`}>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="h-4 w-4"><path strokeLinecap="round" strokeLinejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
                 </button>
-            </div>
+            </nav>
         </div>
     )
 }

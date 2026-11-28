@@ -49,9 +49,9 @@ function ClientRegistrationForm() {
         <>
         <div className="flex m-5 flex-col gap-9 z-40">
             <div className="rounded-sm border border-stroke bg-white shadow-default dark:border-strokedark dark:bg-boxdark">
-                <div onClick={()=>setClientFormOpen(!clientFormOpen)} className="border-b border-stroke px-6.5 py-4 bg-blue-900 rounded-md dark:border-strokedark flex justify-between">
+                <div onClick={()=>setClientFormOpen(!clientFormOpen)} className="border-b border-stroke px-6.5 py-4 bg-blue-900 rounded-md dark:border-strokedark flex justify-between cursor-pointer">
                     <h3 className="font-medium text-white dark:text-white">FORM 1 - Client Registration Form</h3>
-                    <div onClick={()=>setClientFormOpen(!clientFormOpen)}>
+                    <div> {/* the header already toggles; a second handler here undid the click */}
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={24} height={24} className={ !clientFormOpen ? `rotate-0 transition ease-in-out` : "rotate-45 transition ease-in-out"} color={"#fff"} fill={"none"}>
                             <path d="M12 4V20" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                             <path d="M4 12H20" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -74,7 +74,7 @@ function ClientRegistrationForm() {
                         </div>
                         <div className="mb-4.5">
                             <label className="mb-3 block text-sm font-medium text-black dark:text-white">Phone Number<span className="text-meta-1">*</span></label>
-                            <input name="phoneNumber" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0720 123 123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="number"/>
+                            <input name="phoneNumber" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0720 123 123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="tel"/>
                             {errors.phoneNumber && <div className='text-rose-500'>{errors?.phoneNumber?.message}</div>}
                         </div>
                         <div className='mb-4.5'>

@@ -5,7 +5,7 @@ import TestForm from './TestForm';
 
 function Forms() {
   return (
-    <div className="">
+    <div className="form-modern"> {/* field styles for the expanded forms: see src/css/globals.css */}
     {/* Client Registration form ============================================================================================================================================*/}
         <ClientRegistrationForm/>
     {/* Filter form ============================================================================================================================================*/}
