@@ -7,6 +7,7 @@
 //   pastDue - 3 days after the replacement date (catch-up mode: any time after it)
 // A client is reminded at most once per kind for the same filter and due date.
 import Filter from '@/lib/db/models/Filter';
+import { latestRoundOf, ROUND_DATE_EXPR } from '@/lib/utils/filterRounds';
 import Notification from '@/lib/db/models/Notification';
 import { sendEmail } from '@/lib/utils/notificationService';
 import { sendAndLog, getSystemTemplateBody, renderTemplate, clientVars, filterLabel, describeFilters } from '@/lib/utils/messaging';
@@ -80,10 +81,14 @@ async function alreadyReminded(clientId, kind, items) {
     return done;
 }
 
-/** Only each client's newest replacement round counts; older records repeat its dates. */
+/**
+ * Only each client's latest replacement round counts (latest by change date, not by when it was
+ * saved: older paperwork can be entered after newer rounds).
+ */
 async function isLatestRound(filter) {
     const clientId = filter.clientId?._id ?? filter.clientId;
-    return !(await Filter.exists({ clientId, createdAt: { $gt: filter.createdAt } }));
+    const rounds = await Filter.find({ clientId }).select('_id changedOn createdAt changeCycle').lean();
+    return String(latestRoundOf(rounds)?._id) === String(filter._id);
 }
 
 /**
@@ -244,8 +249,11 @@ export async function buildReminderRows(records, clientsById, { include = () => 
 export async function latestFilterRecords(match = {}) {
     return Filter.aggregate([
         { $match: match },
-        { $sort: { createdAt: -1 } },
+        // Latest by change date (older rounds can be entered later); see filterRounds.js
+        { $addFields: { _roundDate: ROUND_DATE_EXPR } },
+        { $sort: { _roundDate: -1, createdAt: -1 } },
         { $group: { _id: '$clientId', doc: { $first: '$$ROOT' } } },
         { $replaceRoot: { newRoot: '$doc' } },
+        { $unset: '_roundDate' },
     ]);
 }

@@ -43,18 +43,23 @@ const input = "w-full rounded border-[1.5px] border-stroke bg-transparent px-5 p
 
 // The details of one replacement round: which round, the day the filters were changed,
 // each filter's replacement period with a preview of its next due date, and a comment
-function FilterRoundFields({ client, filters, latestRound, nextRound, changeCycle, changedOn, setChangedOn, periods, setPeriod, adminComments, setAdminComments, saving, onBack }) {
+function FilterRoundFields({ client, filters, rounds = [], latestRound, changeCycle, changedOn, setChangedOn, periods, setPeriod, adminComments, setAdminComments, saving, onBack }) {
     const isInstallation = changeCycle === "Installation";
-    const installedISO = toISODay(client?.dateOfInstallation);
-    const lastChangeISO = toISODay(latestRound?.changedOn);
-    const minDate = [installedISO, lastChangeISO].filter(Boolean).sort().pop() || undefined;
+    const minDate = toISODay(client?.dateOfInstallation) || undefined;
+    // A change dated before the latest round fills in history: it doesn't change current due dates
+    const latestISO = toISODay(latestRound?.roundDate);
+    const historical = !isInstallation && !!latestISO && !!changedOn && changedOn < latestISO;
+    const latestName = latestRound ? (latestRound.changeCycle === "Installation" ? "Installation" : `Filter change ${latestRound.changeCycleIndex}`) : "";
+    // For an earlier change: a filter not changed again after it is due counting from it, so the
+    // client's current due date for that filter will be corrected
+    const changedAgainLater = (code) => rounds.some((r) => toISODay(r.roundDate) > changedOn && (r.filtersChanged || []).includes(code));
 
     return (
         <div className="p-6.5 pt-0">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-md bg-gray-2 px-4 py-3 text-sm dark:bg-meta-4">
                 <span>
-                    Round: <strong className="text-black dark:text-white">{isInstallation ? "Installation" : `Filter Change ${changeCycle}`}</strong>
-                    {latestRound && <span className="text-body"> (previous: {latestRound.changeCycle === "Installation" ? "Installation" : `Filter Change ${latestRound.changeCycleIndex}`}{latestRound.changedOn ? `, changed ${fmt(latestRound.changedOn)}` : ""})</span>}
+                    Round: <strong className="text-black dark:text-white">{isInstallation ? "Installation" : historical ? "Earlier filter change (history)" : "Filter change (latest)"}</strong>
+                    {latestRound && <span className="text-body"> · latest recorded: {latestName}, {fmt(latestRound.roundDate)}</span>}
                 </span>
                 <button type="button" onClick={onBack} className="text-primary hover:underline">Change filters</button>
             </div>
@@ -64,18 +69,31 @@ function FilterRoundFields({ client, filters, latestRound, nextRound, changeCycl
             </label>
             <input id="changedOn" name="changedOn" type="date" required value={changedOn} min={minDate} max={todayISO()}
                 onChange={(e) => setChangedOn(e.target.value)} className={input} />
-            <p className="mt-1.5 text-xs text-body">The next due dates are counted from this day.</p>
+            {historical ? (
+                <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-black dark:text-white">
+                    This is earlier than the latest recorded change ({fmt(latestRound.roundDate)}), so it will be added to the history in date order.
+                    {filters.some((code) => !changedAgainLater(code))
+                        ? " Filters not changed again since then get their current due date corrected (shown below)."
+                        : " The client's current due dates won't change."}
+                </p>
+            ) : (
+                <p className="mt-1.5 text-xs text-body">The next due dates are counted from this day.</p>
+            )}
 
             <div className="mt-6 space-y-3">
                 {FILTERS.filter((f) => filters.includes(f.code)).map(({ code, name, hint }) => {
                     const nextDue = addMonthsISO(changedOn, periods[code]);
                     const currentDue = latestRound?.[`${code}_ChangeDate`];
+                    // Earlier change: only filters not changed again since affect the current due date
+                    const correctsCurrent = historical && !changedAgainLater(code);
                     return (
                         <div key={code} className="rounded-md border border-stroke p-4 dark:border-strokedark">
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div className="min-w-[160px] flex-1">
                                     <p className="font-medium text-black dark:text-white">{name}{hint && <span className="text-sm font-normal text-body"> ({hint})</span>}</p>
-                                    {currentDue && <p className="text-xs text-body">Currently due {fmt(currentDue)}</p>}
+                                    {currentDue && !historical && <p className="text-xs text-body">Currently due {fmt(currentDue)}</p>}
+                                    {currentDue && correctsCurrent && nextDue && <p className="text-xs font-medium text-warning">Current due date {fmt(currentDue)} → {fmt(nextDue.toISOString())}</p>}
+                                    {historical && !correctsCurrent && <p className="text-xs text-body">Changed again later: history only</p>}
                                 </div>
                                 <label className="flex items-center gap-2 text-sm">
                                     <span className="sr-only">Replacement period for {name}</span>
@@ -95,7 +113,7 @@ function FilterRoundFields({ client, filters, latestRound, nextRound, changeCycl
                 })}
             </div>
 
-            {!isInstallation && latestRound && filters.length < FILTERS.length && (
+            {!isInstallation && !historical && latestRound && filters.length < FILTERS.length && (
                 <p className="mt-3 text-xs text-body">Filters not selected keep their current due dates.</p>
             )}
 

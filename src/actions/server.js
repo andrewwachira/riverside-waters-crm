@@ -12,6 +12,7 @@ import Notification from "@/lib/db/models/Notification";
 import ProcessingQueue from "@/lib/db/models/ProcessingQueue";
 import moment from "moment";
 import { normalizeKenyanPhone } from "@/lib/utils/phone";
+import { sortRounds, roundDate } from "@/lib/utils/filterRounds";
 import { sendEmail } from "@/lib/utils/notificationService";
 import crypto from "crypto";
 import mongoose from "mongoose";
@@ -328,6 +329,7 @@ export const getClients = async () => {
 }
 
 const FILTER_CODES = ["u3", "ro", "pc", "rc"];
+const FILTER_LABELS = {u3:"Ultra 3", ro:"Reverse Osmosis", pc:"Post Carbon", rc:"Remineralizing Cartilage"};
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Calendar date ("YYYY-MM-DD" or a Date) as midnight UTC, the way filter dates are stored
@@ -335,6 +337,15 @@ function toDateOnly(value){
     const d = new Date(value);
     if(isNaN(d)) return null;
     return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+// A stored timestamp's calendar day in Kenya, as midnight UTC. Installation dates can be stored at
+// UTC midnight (saved on the server) or Nairobi midnight (21:00 UTC the day before); both are the same day here.
+function kenyanDay(value){
+    const d = new Date(value);
+    if(isNaN(d)) return null;
+    const [y, m, day] = new Intl.DateTimeFormat("en-CA", {timeZone:"Africa/Nairobi"}).format(d).split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, day));
 }
 
 // Adds whole months, keeping the day of the month where it exists (31 Jan + 1 month = 28/29 Feb)
@@ -353,7 +364,10 @@ const formatDay = (d) => d.toLocaleDateString("en-GB", {day:"numeric", month:"sh
  *   periods:     { u3: 3, ro: 24, ... } months until each changed filter is due again;
  *                the keys are the filters changed in this round
  * Due dates are worked out here: changedOn + period for changed filters, and carried over
- * from the previous round for the rest.
+ * from the previous round for the rest. The round number is worked out from the date order
+ * (changeCycle is only "Installation" or anything else).
+ * A change dated before the client's latest round is saved as history only (all filters
+ * "Replaced"), so older paperwork can be filled in later without touching current due dates.
  */
 export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods, adminComments}) => {
     try {
@@ -372,42 +386,42 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
             if(!Number.isInteger(months) || months < 1 || months > 24) return {status:422, message:`Choose a replacement period (1-24 months) for every selected filter.`};
         }
 
-        const lastFilter = await Filter.findOne({clientId}).sort({createdAt:-1});
         const isInstallation = changeCycle === "Installation";
-        let changeCycleIndex;
-        if(isInstallation){
-            if(lastFilter) return {status:422, message:"This client already has an installation round. Choose the next filter change instead."};
-            if(changed.length !== FILTER_CODES.length) return {status:422, message:"The installation round needs all four filters."};
-            changeCycleIndex = 0;
-        } else {
-            if(!lastFilter) return {status:422, message:"This client has no filter records yet. The first round must be Installation."};
-            changeCycleIndex = Number(changeCycle);
-            if(changeCycleIndex !== (lastFilter.changeCycleIndex ?? 0) + 1){
-                return {status:422, message:`The next round for this client is Filter Change ${(lastFilter.changeCycleIndex ?? 0) + 1}.`};
-            }
-        }
+        if(isInstallation && changed.length !== FILTER_CODES.length) return {status:422, message:"The installation round needs all four filters."};
 
-        // The day the filters were changed: not in the future, not before installation or the previous round
-        const day = toDateOnly(changedOn || (isInstallation ? client.dateOfInstallation : null));
+        // The client's rounds in date order (see filterRounds.js); "latest" is by change date
+        const rounds = sortRounds(await Filter.find({clientId}));
+        const latest = rounds[rounds.length - 1];
+        if(isInstallation && rounds.some((r) => r.changeCycle === "Installation")) {
+            return {status:422, message:"This client already has an installation round. Choose a filter change instead."};
+        }
+        if(!isInstallation && !rounds.length) return {status:422, message:"This client has no filter records yet. The first round must be Installation."};
+
+        // The day the filters were changed: not in the future and not before the installation
+        const day = changedOn ? toDateOnly(changedOn) : isInstallation ? kenyanDay(client.dateOfInstallation) : null;
         if(!day) return {status:422, message:"Choose the date the filters were changed."};
         if(day.getTime() > Date.now() + DAY_MS) return {status:422, message:"The change date can't be in the future."};
-        const installed = toDateOnly(client.dateOfInstallation);
+        const installed = kenyanDay(client.dateOfInstallation);
         if(installed && day < installed) return {status:422, message:`The change date can't be before the installation date (${formatDay(installed)}).`};
-        const lastDay = lastFilter ? toDateOnly(lastFilter.changedOn || lastFilter.createdAt) : null;
-        if(lastFilter?.changedOn && day < lastDay) return {status:422, message:`The change date can't be before the previous round (${formatDay(lastDay)}).`};
 
-        // Due dates: changed filters count from the change date; the rest keep their current due date
+        // A round dated before the latest one is history being filled in (older paperwork found later):
+        // it is kept for the record only and doesn't change the client's current due dates or reminders.
+        const historical = !!latest && day < toDateOnly(roundDate(latest));
+
+        // Due dates: changed filters count from the change date; the rest are carried over from the
+        // round just before this one (for a new latest round, that is the current latest)
+        const before = [...rounds].reverse().find((r) => toDateOnly(roundDate(r)) <= day) || rounds[0];
         const due = {};
         const status = [];
         for(const code of FILTER_CODES){
             if(changed.includes(code)){
                 due[code] = addMonths(day, Number(periods[code]));
-                status.push({filterName:code, status:"Active"});
+                status.push({filterName:code, status:historical ? "Replaced" : "Active"});
             } else {
-                due[code] = lastFilter[`${code}_ChangeDate`];
+                due[code] = before[`${code}_ChangeDate`];
                 // An unchanged filter that was already past due stays past due
-                const prevStatus = lastFilter.status?.find((s) => s.filterName === code)?.status;
-                status.push({filterName:code, status:prevStatus === "Past Due" ? "Past Due" : "Active"});
+                const prevStatus = before.status?.find((s) => s.filterName === code)?.status;
+                status.push({filterName:code, status:historical ? "Replaced" : prevStatus === "Past Due" ? "Past Due" : "Active"});
             }
         }
 
@@ -418,8 +432,8 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
             ro_ChangeDate: due.ro,
             pc_ChangeDate: due.pc,
             rc_ChangeDate: due.rc,
-            changeCycle: isInstallation ? "Installation" : String(changeCycleIndex),
-            changeCycleIndex,
+            changeCycle: isInstallation ? "Installation" : "0",   // numbered below, by date
+            changeCycleIndex: 0,
             filtersChanged: changed,
             filterChangeHistory: changed.map((code) => ({filterName:code, prevDate:day, nextDate:due[code]})),
             adminId: user._id,
@@ -428,26 +442,73 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
         });
         await filterInfo.save();
 
-        // The new round now carries every filter's due date, so the previous round is superseded:
+        // A new latest round carries every filter's due date, so the round before it is superseded:
         // mark all of its filters "Replaced". The cron and reminders look at every round with an
-        // Active filter, so leaving any Active here would send reminders twice.
-        if(lastFilter){
-            await Filter.findByIdAndUpdate(lastFilter._id, {
+        // Active filter, so leaving any Active there would send reminders twice.
+        if(!historical && latest){
+            await Filter.findByIdAndUpdate(latest._id, {
                 status: FILTER_CODES.map((code) => ({filterName:code, status:"Replaced"}))
             });
         }
+
+        // A round filled in later can change what later rounds carried over: a filter changed in it and
+        // not changed again since is due counting from this change. Walk forward and correct those dates.
+        const updatedDue = [];
+        if(historical){
+            const all = sortRounds([...rounds, filterInfo]);
+            const latestId = String(all[all.length - 1]._id);
+            const carry = {...due};
+            const today = toDateOnly(new Date());
+            const fixes = [];
+            for(const r of all.slice(all.findIndex((x) => String(x._id) === String(filterInfo._id)) + 1)){
+                const set = {};
+                let statusList = null;
+                for(const code of FILTER_CODES){
+                    if((r.filtersChanged || []).includes(code)){ carry[code] = r[`${code}_ChangeDate`]; continue; }
+                    if(new Date(r[`${code}_ChangeDate`]).getTime() === new Date(carry[code]).getTime()) continue;
+                    set[`${code}_ChangeDate`] = carry[code];
+                    if(String(r._id) === latestId){
+                        // The client's current due date for this filter changes; keep its status in step
+                        statusList = statusList || (r.status || []).map((s) => ({filterName:s.filterName, status:s.status}));
+                        const entry = statusList.find((s) => s.filterName === code);
+                        if(entry && entry.status !== "Replaced") entry.status = carry[code] < today ? "Past Due" : "Active";
+                        updatedDue.push(`${FILTER_LABELS[code]} now due ${formatDay(carry[code])}`);
+                    }
+                }
+                if(statusList) set.status = statusList;
+                if(Object.keys(set).length) fixes.push({updateOne:{filter:{_id:r._id}, update:{$set:set}}});
+            }
+            if(fixes.length) await Filter.bulkWrite(fixes);
+        }
+
+        // Number the filter changes 1, 2, 3... in date order, so a round filled in later slots into place
+        const ordered = sortRounds([...rounds, filterInfo]).filter((r) => r.changeCycle !== "Installation");
+        const renumber = ordered
+            .map((r, i) => ({r, n:i + 1}))
+            .filter(({r, n}) => r.changeCycleIndex !== n || r.changeCycle !== String(n))
+            .map(({r, n}) => ({updateOne:{filter:{_id:r._id}, update:{$set:{changeCycleIndex:n, changeCycle:String(n)}}}}));
+        if(renumber.length) await Filter.bulkWrite(renumber);
+        const number = isInstallation ? 0 : ordered.findIndex((r) => String(r._id) === String(filterInfo._id)) + 1;
+        const label = isInstallation ? "installation" : `filter change ${number}`;
 
         await new AdminActivity({
             name: "CLIENT FILTER REGISTRATION",
             activity: {
                 admin: user.name,
                 adminId: user._id,
-                action: `Registered filters for ${client.firstName} ${client.lastName} (${isInstallation ? "installation" : `filter change ${changeCycleIndex}`}, changed ${formatDay(day)})`
+                action: `Registered filters for ${client.firstName} ${client.lastName} (${label}, changed ${formatDay(day)}${historical ? ", added to history" : ""})`
             },
             date: Date.now()
         }).save();
 
-        return {status:201, message:`Filter information for ${client.firstName} ${client.lastName} saved`};
+        return {
+            status:201,
+            historical,
+            updatedDue,
+            message: historical
+                ? `Saved to ${client.firstName} ${client.lastName}'s history as ${label}. ${updatedDue.length ? `Updated: ${updatedDue.join("; ")}.` : "Current due dates are unchanged."}`
+                : `Filter information for ${client.firstName} ${client.lastName} saved`,
+        };
     } catch (error) {
         return {status:500, message:error.message};
     }
@@ -459,8 +520,8 @@ export const getFilterData = async (id) => {
             return {message:"This operation is only possible if you are logged in as an admin",status:403};
         }
         await db.connect();
-        // Oldest first: callers treat the last entry as the latest change round
-        const filterData = await Filter.find({clientId:id}).sort({createdAt:1});
+        // Oldest first by change date: callers treat the last entry as the latest change round
+        const filterData = sortRounds(await Filter.find({clientId:id}));
         const serialized = [];
         filterData.forEach(filter => {
             const serializedFilter = {
@@ -468,6 +529,7 @@ export const getFilterData = async (id) => {
                 createdAt: filter.createdAt.toDateString(),
                 updatedAt: filter.updatedAt.toDateString(),
                 changedOn: filter.changedOn ? filter.changedOn.toISOString() : null,
+                roundDate: roundDate(filter).toISOString(),
                 u3_ChangeDate: filter.u3_ChangeDate.toDateString(),
                 ro_ChangeDate : filter.ro_ChangeDate.toDateString(),
                 pc_ChangeDate : filter.pc_ChangeDate.toDateString(),
@@ -841,10 +903,10 @@ export const getClientData = async(clientId)=> {
         await db.connect();
         const [client,filterInfo,testInfo] = await Promise.all([
             Client.findById(clientId),
-            Filter.find({clientId}).sort({createdAt:1}),
+            Filter.find({clientId}),
             Test.find({clientId}).sort({createdAt:1}),
         ]);
-        return {client,filterInfo,testInfo}
+        return {client,filterInfo:sortRounds(filterInfo),testInfo}
     } catch (error) {
         return {status:500,error:error.message}
     }

@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import { Icon, fadeUp } from '@/components/ui';
+import { sortRounds } from '@/lib/utils/filterRounds';
 
 const NAMES = { u3: 'Ultra 3', ro: 'Reverse Osmosis', pc: 'Post Carbon', rc: 'Remineralizing Cartilage' };
 const fmt = (d) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Nairobi' }) : '-';
@@ -9,8 +10,8 @@ const roundName = (f) => f.changeCycle === 'Installation' ? 'Installation' : `Fi
 // Replacement rounds for a client, newest first, as a timeline with expandable details
 function ChangeHistoryTab({ filterInfo }) {
   const [openId, setOpenId] = useState(null);
-  // Newest first, in the order the rounds were entered (each round builds on the one before)
-  const rounds = [...(filterInfo || [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  // Newest first by change date (older rounds may have been entered later)
+  const rounds = sortRounds(filterInfo).reverse();
   const anim = fadeUp(5);
 
   return (

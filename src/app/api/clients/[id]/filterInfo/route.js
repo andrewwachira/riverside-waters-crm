@@ -3,6 +3,7 @@ import Filter from "@/lib/db/models/Filter";
 import {auth } from "@/auth";
 import db from "@/lib/db";
 import mongoose from "mongoose";
+import { latestRoundOf } from "@/lib/utils/filterRounds";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +20,8 @@ export async function GET(request,{params}) {
             return res.json({status:404, error:"Client not found."});
         }
         await db.connect();
-        // find() returns [] (never null) when there are no records, so check for "latest" directly
-        const latest = await Filter.findOne({clientId}).sort({createdAt:-1});
+        // Latest by change date, not by when it was saved (older rounds can be entered later)
+        const latest = latestRoundOf(await Filter.find({clientId}));
         if(!latest){
             return res.json({status:404, error:"This client has no filter information yet. Add it from the Filter Info Form first."});
         }

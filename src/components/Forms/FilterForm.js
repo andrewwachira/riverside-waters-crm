@@ -56,8 +56,10 @@ function FilterForm() {
         return () => { cancelled = true; };
     },[selectedClient?._id]);
 
+    // getFilterData returns the rounds oldest first by change date
     const latestRound = rounds[rounds.length - 1];
-    const nextRound = latestRound ? String((latestRound.changeCycleIndex ?? 0) + 1) : "Installation";
+    // The server numbers filter changes by date, so the form only needs installation vs change
+    const nextRound = rounds.length ? "change" : "Installation";
 
     const resetRound = () => {
         setFilters([]);
@@ -150,7 +152,9 @@ function FilterForm() {
                     <p>Which filters of {selectedClient?.firstName} {selectedClient.lastName} were installed / replaced?</p>
                     {roundsLoading
                         ? <p className="mt-2 text-sm text-body">Loading previous rounds...</p>
-                        : <p className="mt-2 text-sm text-body">{latestRound ? `Next round: Filter Change ${nextRound}` : "No rounds yet: the first round is the installation (all four filters)."}</p>}
+                        : <p className="mt-2 text-sm text-body">{latestRound
+                            ? `${rounds.length} round${rounds.length === 1 ? "" : "s"} recorded, the latest on ${new Date(latestRound.roundDate).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric", timeZone:"UTC"})}. Earlier changes can still be added to the history.`
+                            : "No rounds yet: the first round is the installation (all four filters)."}</p>}
                     <div className="mt-4">
                         {FILTERS.map(({code, name}) => (
                             <div key={code} className='p-4.5 w-full border border-stroke my-2 rounded-md hover:bg-stone-50 dark:border-strokedark dark:bg-form-input'>
@@ -171,8 +175,8 @@ function FilterForm() {
                 <FilterRoundFields
                     client={selectedClient}
                     filters={filters}
+                    rounds={rounds}
                     latestRound={latestRound}
-                    nextRound={nextRound}
                     changeCycle={changeCycle}
                     onChangeCycle={chooseRound}
                     changedOn={changedOn}

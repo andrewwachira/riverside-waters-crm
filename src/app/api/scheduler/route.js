@@ -3,6 +3,7 @@ import db from "@/lib/db";
 import Client from "@/lib/db/models/Client";
 import  {auth} from "@/auth";
 import Filter from "@/lib/db/models/Filter";
+import { sortRounds } from "@/lib/utils/filterRounds";
 
 // Per-request data (and the session check below must run on every call)
 export const dynamic = "force-dynamic";
@@ -32,8 +33,9 @@ export async function GET() {
             return
         })
 
-        // Oldest first: the calendar keeps the last record it sees per client, so this makes it the latest round
-        const filters = await Filter.find({}).sort({createdAt:1});
+        // Oldest first by change date: the calendar keeps the last record it sees per client,
+        // so this makes it the latest round (older rounds can be entered after newer ones)
+        const filters = sortRounds(await Filter.find({}));
         const serFilters = [];
         filters.forEach(filter => {
             const serialized  = {

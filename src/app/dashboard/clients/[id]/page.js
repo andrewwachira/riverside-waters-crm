@@ -8,6 +8,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import mongoose from 'mongoose';
 import { buildReminderRows } from '@/lib/queue/reminders';
+import { sortRounds } from '@/lib/utils/filterRounds';
 import ReminderTable from '@/components/Reminders/ReminderTable';
 import { Icon, Panel, ButtonLink, ActionLink, TONES, fadeUp, initials } from '@/components/ui';
 const ChangeHistoryTab = dynamic(() => import('@/components/ChangeHistoryTab'), {
@@ -70,10 +71,12 @@ async function Clients({params}) {
     await db.connect();
     [client, filterInfo, testInfo] = await Promise.all([
       Client.findById(params.id),
-      // Oldest first: the page treats the last entry as the latest change round / test
-      Filter.find({clientId:params.id}).sort({createdAt:1}),
+      // Oldest first: the page treats the last entry as the latest test (rounds are sorted below)
+      Filter.find({clientId:params.id}),
       Test.find({clientId:params.id}).sort({createdAt:1}),
     ]);
+    // Oldest first by change date: the page treats the last entry as the latest change round
+    filterInfo = sortRounds(filterInfo);
   }
   if (!client) {
     return (
