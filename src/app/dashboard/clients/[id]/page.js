@@ -106,7 +106,9 @@ async function Clients({params}) {
     const due = latestRound[`${code}_ChangeDate`];
     const status = latestRound.status?.find((s) => s.filterName === code)?.status || 'Active';
     const daysLeft = daysFromToday(due);
-    const prev = latestRound.filterChangeHistory?.find((h) => h.filterName === code)?.prevDate || client.dateOfInstallation;
+    // When this filter was last changed: the newest round that changed it, else the installation
+    const lastChangedIn = [...filterInfo].reverse().find((r) => r.filterChangeHistory?.some((h) => h.filterName === code));
+    const prev = lastChangedIn?.filterChangeHistory.find((h) => h.filterName === code)?.prevDate || client.dateOfInstallation;
     const total = (new Date(due) - new Date(prev)) / DAY_MS;
     const used = total > 0 ? Math.min(Math.max(((Date.now() - new Date(prev)) / DAY_MS) / total, 0), 1) : 1;
     return { code, name, due, status, daysLeft, used, u: urgency(daysLeft, status) };
@@ -162,7 +164,7 @@ async function Clients({params}) {
 
           {/* Filters */}
           <Panel index={2} icon="filter" title="Filters" className="xl:col-span-2"
-            subtitle={latestRound ? `Current round: ${latestRound.changeCycle === 'Installation' ? 'Installation' : `Filter change ${latestRound.changeCycleIndex}`} - saved ${fmt(latestRound.createdAt)}` : 'No filter information has been recorded yet'}
+            subtitle={latestRound ? `Current round: ${latestRound.changeCycle === 'Installation' ? 'Installation' : `Filter change ${latestRound.changeCycleIndex}`} - ${latestRound.changedOn ? `changed ${fmt(latestRound.changedOn)}` : `saved ${fmt(latestRound.createdAt)}`}` :'No filter information has been recorded yet'}
             action={latestRound
               ? <ActionLink href={`/dashboard/clients/${id}/edit-filter-info`} icon="pencil">Edit dates</ActionLink>
               : <ActionLink href="/dashboard/forms" icon="plus">Add filter info</ActionLink>}>

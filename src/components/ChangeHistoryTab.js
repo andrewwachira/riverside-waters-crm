@@ -9,6 +9,7 @@ const roundName = (f) => f.changeCycle === 'Installation' ? 'Installation' : `Fi
 // Replacement rounds for a client, newest first, as a timeline with expandable details
 function ChangeHistoryTab({ filterInfo }) {
   const [openId, setOpenId] = useState(null);
+  // Newest first, in the order the rounds were entered (each round builds on the one before)
   const rounds = [...(filterInfo || [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const anim = fadeUp(5);
 
@@ -36,7 +37,10 @@ function ChangeHistoryTab({ filterInfo }) {
                 <span className={`absolute -left-[9px] mt-1.5 h-4 w-4 rounded-full border-2 border-white dark:border-boxdark ${i === 0 ? 'bg-primary' : 'bg-body/40'}`} aria-hidden="true" />
                 <div className="rounded-xl border border-stroke p-4 transition hover:shadow-md dark:border-strokedark">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-black dark:text-white">{fmt(round.createdAt)}</span>
+                    {/* The day the filters were changed; older rounds only know when they were entered */}
+                    {round.changedOn
+                      ? <span className="text-sm font-semibold text-black dark:text-white">{fmt(round.changedOn)}</span>
+                      : <span className="text-sm text-body dark:text-bodydark" title="This round was saved before change dates were recorded">Recorded {fmt(round.createdAt)}</span>}
                     <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">{roundName(round)}</span>
                     {i === 0 && <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">Current</span>}
                     {round.filterChangeHistory?.length > 0 && (
@@ -63,8 +67,8 @@ function ChangeHistoryTab({ filterInfo }) {
                           <thead>
                             <tr className="bg-gray-2 text-xs uppercase tracking-wide text-body dark:bg-meta-4 dark:text-bodydark">
                               <th className="px-3 py-2 font-semibold">Filter</th>
-                              <th className="px-3 py-2 font-semibold">Previous date</th>
-                              <th className="px-3 py-2 font-semibold">Next date</th>
+                              <th className="px-3 py-2 font-semibold">{round.changedOn ? 'Changed on' : 'Previous date'}</th>
+                              <th className="px-3 py-2 font-semibold">Next due</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-stroke dark:divide-strokedark">
