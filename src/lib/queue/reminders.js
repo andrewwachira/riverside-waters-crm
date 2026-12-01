@@ -7,6 +7,9 @@
 //   pastDue - 3 days after the replacement date (catch-up mode: any time after it)
 // A client is reminded at most once per kind for the same filter and due date.
 import Filter from '@/lib/db/models/Filter';
+// Registered here because rounds are loaded with .populate('clientId'): on a fresh serverless
+// instance (the cron) nothing else may have loaded the Client model, and populate then fails
+import '@/lib/db/models/Client';
 import { latestRoundOf, ROUND_DATE_EXPR } from '@/lib/utils/filterRounds';
 import Notification from '@/lib/db/models/Notification';
 import { sendEmail } from '@/lib/utils/notificationService';

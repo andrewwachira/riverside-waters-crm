@@ -4,6 +4,8 @@
 import ProcessingQueue from '@/lib/db/models/ProcessingQueue';
 import Filter from '@/lib/db/models/Filter';
 import Notification from '@/lib/db/models/Notification';
+// Needed for .populate('clientId') below: the cron's fresh instance may not have loaded it yet
+import '@/lib/db/models/Client';
 import { sendAndLog } from '@/lib/utils/messaging';
 import { sendFilterReminder } from '@/lib/queue/reminders';
 
