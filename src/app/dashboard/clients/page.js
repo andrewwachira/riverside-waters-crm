@@ -7,10 +7,11 @@ import FilterByYear from '@/components/Layouts/FilterByYear';
 import ClientTable, { ClientTableSkeleton } from '@/components/Clients/ClientTable';
 import { Icon, ButtonLink, fadeUp } from '@/components/ui';
 
+// short: the label on phones, where the three tabs share one row
 const VIEWS = [
-  { id: "all", label: "All clients", icon: "users" },
-  { id: "nofilters", label: "Missing filter info", icon: "clipboard" },
-  { id: "year", label: "By installation year", icon: "calendar" },
+  { id: "all", label: "All clients", short: "All", icon: "users" },
+  { id: "nofilters", label: "Missing filter info", short: "No filter info", icon: "clipboard" },
+  { id: "year", label: "By installation year", short: "By year", icon: "calendar" },
 ];
 
 function Clients() {
@@ -107,14 +108,14 @@ function Clients() {
       <div className="mx-auto max-w-screen-2xl space-y-5">
 
         {/* Header */}
-        <div style={header.style} className={`${header.className} flex flex-wrap items-end gap-4`}>
-          <div>
+        <div style={header.style} className={`${header.className} flex items-center gap-3 sm:items-end sm:gap-4`}>
+          <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-bold text-black dark:text-white sm:text-3xl">Clients</h1>
             <p className="text-sm text-body dark:text-bodydark">
               {view === "nofilters" && !search ? `${numClients} client${numClients === 1 ? "" : "s"} still need filter information` : "Everyone with a Riverside Water installation"}
             </p>
           </div>
-          <div className="ml-auto"><ButtonLink href="/dashboard/forms" icon="plus" variant="primary">Add client</ButtonLink></div>
+          <div className="shrink-0"><ButtonLink href="/dashboard/forms" icon="plus" variant="primary"><span className="hidden sm:inline">Add client</span><span className="sm:hidden">Add</span></ButtonLink></div>
         </div>
 
         {/* Toolbar: search + views */}
@@ -124,20 +125,21 @@ function Clients() {
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="h-5 w-5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg>
             </span>
             <input value={searchTxt} onChange={(e)=>setSearchTxt(e.target.value)} type='search' aria-label="Search clients"
-              placeholder='Search by name, phone or residence - press Enter'
-              className='w-full rounded-xl border border-stroke bg-gray-2/50 py-2.5 pl-11 pr-24 text-sm text-black outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 dark:border-strokedark dark:bg-meta-4 dark:text-white dark:focus:bg-boxdark' />
+              placeholder='Name, phone or residence'
+              className={`${search ? 'pr-36' : 'pr-24'} w-full rounded-xl border border-stroke bg-gray-2/50 py-2.5 pl-11 text-sm text-black outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 dark:border-strokedark dark:bg-meta-4 dark:text-white dark:focus:bg-boxdark`} />
             <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 gap-1">
               {search && <button type='button' onClick={clearSearch} className='rounded-lg px-2.5 py-1.5 text-xs font-medium text-body transition hover:bg-gray-2 dark:hover:bg-meta-4'>Clear</button>}
               <button type='submit' className='rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-white transition hover:bg-opacity-90'>Search</button>
             </div>
           </form>
-          <div role="tablist" aria-label="Client views" className="flex flex-wrap gap-1 rounded-xl bg-gray-2 p-1 dark:bg-meta-4">
+          <div role="tablist" aria-label="Client views" className="grid grid-cols-3 gap-1 rounded-xl bg-gray-2 p-1 dark:bg-meta-4 lg:flex">
             {VIEWS.map((v) => {
               const active = !search && view === v.id;
               return (
                 <button key={v.id} type="button" role="tab" aria-selected={active} onClick={() => switchView(v.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition duration-200 ${active ? "bg-white text-primary shadow-sm dark:bg-boxdark" : "text-body hover:text-black dark:text-bodydark dark:hover:text-white"}`}>
-                  <Icon name={v.icon} className="h-4 w-4" />{v.label}
+                  className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium transition duration-200 sm:px-3 sm:text-sm ${active ? "bg-white text-primary shadow-sm dark:bg-boxdark" : "text-body hover:text-black dark:text-bodydark dark:hover:text-white"}`}>
+                  <Icon name={v.icon} className="hidden h-4 w-4 sm:block" />
+                  <span className="sm:hidden">{v.short}</span><span className="hidden sm:inline">{v.label}</span>
                 </button>
               );
             })}

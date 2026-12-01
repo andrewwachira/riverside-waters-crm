@@ -7,6 +7,20 @@ import { getDateDiff } from "@/lib/utils";
 import useColorMode from "@/hooks/useColorMode";
 import useSWR from "swr";
 
+const FILTER_DATES = [
+  ["u3_ChangeDate", "Ultra 3 filters"],
+  ["ro_ChangeDate", "Reverse Osmosis"],
+  ["pc_ChangeDate", "Post Carbon"],
+  ["rc_ChangeDate", "Remineralizing Cartilage"],
+];
+
+async function fetchSchedule(key) {
+  const res = await fetch(key);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.status !== 200) throw new Error(body.message || "Could not load the calendar. Please refresh the page.");
+  return body.payload;
+}
+
 // onMonthChange(month, year) tells the Scheduler page which month is shown (month: 0-11)
 const Calendar = ({ onMonthChange }) => {
   const [colorMode, setColorMode] = useColorMode();
@@ -18,9 +32,6 @@ const Calendar = ({ onMonthChange }) => {
   // const currentDay = new Date().getDay();
   const currentDate = new Date().getDate();
   const currentMonth = new Date().getMonth();
-  const [schedulerData,setSchedulerData] = useState([]);
-  const [scheduleDataErr,setScheduleDataErr] = useState(null);
-  const [loading,setLoading] = useState(false);
   // Rebuilt whenever the month changes (it used to be built once, so other months kept the first month's layout)
   const weeks = useMemo(() => generateCalendar(), [month, year]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { onMonthChange?.(month, year); }, [month, year]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -30,42 +41,43 @@ const Calendar = ({ onMonthChange }) => {
   const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y + 1); } else setMonth(m => m + 1); };
   
 
-  async function getData(key){
-    setLoading(true);
-   const res =  await fetch(key);
-   const data = await res.json();
-    if(res.status === 200){
-      let clients,filters;
-      const {payload} = data;
-      clients = payload.clients;
-      filters = payload.filters;
-      for (let client of clients) {
-        for(let filter of filters){
-          let filterEventArr = [
-              {date:filter.u3_ChangeDate,name:"Ultra 3 filters"},
-              {date:filter.ro_ChangeDate,name:"Reverse Osmosis"},
-              {date:filter.pc_ChangeDate,name:"Post Carbon"},
-              {date:filter.rc_ChangeDate,name:"Remineralizing Cartilage"}
-          ];
-          let filterEventArr2 = [filter.u3_ChangeDate,filter.ro_ChangeDate,filter.pc_ChangeDate,filter.rc_ChangeDate];
-          filter.filterEvents = filterEventArr.sort((a,b)=> new Date(a.date)- new Date(b.date));
-          filter.filterEventsArr = filterEventArr2.sort((a,b)=> new Date(a)- new Date(b));
-          filter.soonestDate = filterEventArr[0].date;
-          if(client._id == filter.clientId){
-            client.filterInfo = filter;
-          }
-        } 
-      }
-      setSchedulerData(clients);
-      setLoading(false);
-    }else{
-      setScheduleDataErr(res.error);
-    }
-  } 
-  const {data} = useSWR("/api/scheduler",getData)
+  // The API sends only each active system's current round. Loaded once: it is not refetched when the
+  // window regains focus (that showed the spinner again and looked like the page reloading).
+  const { data, error: loadError, isLoading: loading } = useSWR("/api/scheduler", fetchSchedule, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+    dedupingInterval: 5 * 60 * 1000,
+  });
+  const scheduleDataErr = loadError?.message;
 
-  useEffect(()=>{
-  },[currentDate])
+  // Every filter due date, built once per load (not on every render or for every cell)
+  const allEvents = useMemo(() => {
+    if (!data) return [];
+    const clientsById = new Map(data.clients.map((c) => [c._id, c]));
+    const out = [];
+    for (const f of data.filters) {
+      const client = clientsById.get(f.clientId);
+      if (!client) continue;
+      for (const [key, name] of FILTER_DATES) {
+        if (f[key]) out.push({ client, name, date: new Date(f[key]) });
+      }
+    }
+    return out;
+  }, [data]);
+
+  // The month shown: day of month -> one entry per client with the filters due that day
+  const eventsByDay = useMemo(() => {
+    const days = new Map();
+    for (const e of allEvents) {
+      if (e.date.getMonth() !== month || e.date.getFullYear() !== year) continue;
+      const day = e.date.getDate();
+      if (!days.has(day)) days.set(day, new Map());
+      const perClient = days.get(day);
+      if (!perClient.has(e.client._id)) perClient.set(e.client._id, { client: e.client, names: [] });
+      perClient.get(e.client._id).names.push(e.name);
+    }
+    return days;
+  }, [allEvents, month, year]);
   
   function isLeapYear(year) {
       return (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
@@ -156,33 +168,35 @@ const Calendar = ({ onMonthChange }) => {
               </th>
             </tr>
           </thead>
-          { loading ?  
-          <div className="flex h-full items-center justify-center bg-white dark:bg-black">
-            <div className="h-16 my-3 w-16 animate-spin rounded-full border-4 border-solid border-primary border-t-transparent"></div>
-            <span className="m-3">Loading...</span>
-           </div>
+          { loading ?
+          <tbody>
+            <tr><td className="flex items-center justify-center bg-white py-6 dark:bg-boxdark">
+              <span className="h-10 w-10 animate-spin rounded-full border-4 border-solid border-primary border-t-transparent"></span>
+              <span className="m-3">Loading...</span>
+            </td></tr>
+          </tbody>
            :
           <tbody>
               {
               weeks.length > 1 ? weeks.map((week, index) => (
                 <tr className="grid grid-cols-7" key={index}>
                     {week.map((day, i) => {
-                      const events = schedulerData.filter(client => client?.filterInfo?.filterEvents.some(event =>   new Date(event.date).getDate() === day && new Date(event.date).getMonth() === month && new Date(event.date).getFullYear() === year));
+                      const events = day ? [...(eventsByDay.get(day)?.values() || [])] : [];
 
                       return(
                         <td className={ `ease relative h-20 cursor-pointer border border-stroke p-2 transition duration-500 hover:bg-gray dark:border-strokedark dark:hover:bg-meta-4 md:h-25 md:p-6 xl:h-31 ${day === currentDate && month === currentMonth && year === currentYear && 'bg-orange-500'}`} key={i}>
                          <span className="font-medium text-black dark:text-white">{day || ''}</span>
                          { events.length > 0 && events.map((event,idx) => (
-                         <Link href={`/dashboard/clients/${event._id}`}  key={idx} className="group h-16 w-full flex-grow cursor-pointer py-1 md:h-30">
+                         <Link href={`/dashboard/clients/${event.client._id}`}  key={idx} className="group h-16 w-full flex-grow cursor-pointer py-1 md:h-30">
                             <span className="group-hover:text-primary md:hidden">
                               More
                             </span>                           
                              <span className="event invisible absolute left-0 z-9 mb-1 flex w-[100%] flex-col rounded-sm border-l-[3px] border-primary text-sm bg-gray px-3 py-1 text-left opacity-0 group-hover:visible group-hover:opacity-100 dark:bg-meta-4 md:visible md:w-fit md:opacity-100">
                               <span className="event-name text-sm font-semibold text-black dark:text-white">
-                                {event.firstName + " " + event.lastName}
+                                {`${event.client.firstName ?? ""} ${event.client.lastName ?? ""}`.trim()}
                               </span>
                               <span className="time text-sm font-medium text-black dark:text-white">
-                                {event.filterInfo.filterEvents.find(evt => new Date(evt.date).getDate() === day && new Date(evt.date).getMonth() === month && new Date(evt.date).getFullYear() === year)?.name}
+                                {event.names.join(", ")}
                               </span>
                             </span>
                           </Link>
