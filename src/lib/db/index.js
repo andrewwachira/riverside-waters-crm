@@ -11,7 +11,10 @@ async function connect(){
     }
     // Share one in-flight connection attempt between concurrent requests
     if(!cached.promise){
-        cached.promise = mongoose.connect(process.env.MONGO_URI).catch((error) => {
+        // MONGO_DB_NAME picks another database on the same cluster (e.g. a test copy for local
+        // development). Unset, the database named in MONGO_URI is used (the live one).
+        const options = process.env.MONGO_DB_NAME ? { dbName: process.env.MONGO_DB_NAME } : {};
+        cached.promise = mongoose.connect(process.env.MONGO_URI, options).catch((error) => {
             cached.promise = null; // let the next request try again
             throw error;
         });

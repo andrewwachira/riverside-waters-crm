@@ -62,6 +62,11 @@ async function sendSMS(client, message) {
     if (!String(message ?? "").trim()) {
         throw new Error("The message is empty");
     }
+    // Local testing against a copy of the database (which holds real clients' numbers): never text anyone
+    if (process.env.SMS_DRY_RUN === "1") {
+        console.log(`[SMS_DRY_RUN] to ${cleanedNumbers.join(", ")}: ${message}`);
+        return { status: 200, message: "Dry run: not sent", gatewayResponse: { dryRun: true } };
+    }
 
     let data;
     try {
@@ -143,6 +148,10 @@ const htmlToText = (html) => String(html ?? "")
  * @param {string} body - HTML
  */
 async function sendEmail(email, subject, body) {
+    if (process.env.SMS_DRY_RUN === "1") {
+        console.log(`[SMS_DRY_RUN] email to ${email}: ${subject}`);
+        return { dryRun: true };
+    }
     try {
         const from = process.env.MAIL_FROM || `Riverside Water <${process.env.SMTP_USER}>`;
         const info = await getTransporter().sendMail({
