@@ -370,7 +370,8 @@ export async function buildReminderRows(records, clientsById, { include = () => 
  */
 export async function latestFilterRecords(match = {}) {
     return Filter.aggregate([
-        { $match: match },
+        // Missing-information rounds never count as a system's latest round
+        { $match: { $and: [match, { missing: { $ne: true } }] } },
         // Latest by change date (older rounds can be entered later); see filterRounds.js
         { $addFields: { _roundDate: ROUND_DATE_EXPR } },
         { $sort: { _roundDate: -1, createdAt: -1 } },

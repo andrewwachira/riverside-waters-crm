@@ -10,7 +10,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import mongoose from 'mongoose';
 import { buildReminderRows } from '@/lib/queue/reminders';
-import { sortRounds } from '@/lib/utils/filterRounds';
+import { sortRounds, latestRoundOf } from '@/lib/utils/filterRounds';
 import { resolveOnsiteContact, systemLabel } from '@/lib/utils/purificationSystems';
 import ReminderTable from '@/components/Reminders/ReminderTable';
 import SystemStatusButton from '@/components/PurificationSystems/SystemStatusButton';
@@ -48,7 +48,7 @@ function urgency(daysLeft, status) {
 
 // One tile per filter in a system's latest round: due date, urgency and how much of its life is used
 function filterTilesFor(rounds, installedOn) {
-  const latest = rounds[rounds.length - 1];
+  const latest = latestRoundOf(rounds); // missing-information rounds never count as the latest
   if (!latest) return [];
   return FILTERS.map(({ code, name }) => {
     const due = latest[`${code}_ChangeDate`];
@@ -144,7 +144,7 @@ async function ClientPage({ params, searchParams }) {
   const many = view.length > 1;
 
   const rounds = selected?.rounds || [];
-  const latestRound = rounds[rounds.length - 1];
+  const latestRound = latestRoundOf(rounds);
   const filterTiles = selected?.tiles || [];
   const testInfo = selected ? allTests.filter((t) => ownerOf(t) === selected.sid) : [];
   const latestTest = testInfo[testInfo.length - 1];

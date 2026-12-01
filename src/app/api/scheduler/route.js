@@ -35,7 +35,8 @@ export async function GET() {
 
         // Oldest first by change date: the calendar keeps the last record it sees per client,
         // so this makes it the latest round (older rounds can be entered after newer ones)
-        const filters = sortRounds(await Filter.find({}));
+        // Missing-information rounds carry no due dates of their own, so they are left out
+        const filters = sortRounds(await Filter.find({ missing: { $ne: true } }));
         const serFilters = [];
         filters.forEach(filter => {
             const serialized  = {

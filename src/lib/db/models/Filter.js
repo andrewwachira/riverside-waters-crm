@@ -8,6 +8,12 @@ const filterSchema = new mongoose.Schema(
         // The day the filters in this round were actually installed / changed.
         // Rounds saved before this field existed don't have it (use createdAt as "recorded on").
         changedOn: {type:Date},
+        // "Missing filter information": a replacement the records show happened (a dash in the sheet)
+        // but whose date and filters are unknown. It sits right after the known change it follows
+        // (missingAfter = that change's date), is numbered like any change, never counts as the latest
+        // round and changes no due dates (its due-date fields copy the change before it).
+        missing: {type:Boolean},
+        missingAfter: {type:Date},
         // Next due date for each filter (changedOn + its replacement period, or carried over
         // from the previous round for filters not changed in this round)
         u3_ChangeDate : {type:Date, required:true},

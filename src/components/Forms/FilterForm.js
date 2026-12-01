@@ -1,6 +1,6 @@
 import React from 'react'
 import {useState,useEffect} from 'react';
-import { getClients, saveFilterInfo, getFilterData } from '@/actions/server';
+import { getClients, saveFilterInfo, getFilterData, saveMissingRound } from '@/actions/server';
 import { getClientSystems } from '@/actions/purificationSystems';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
@@ -28,6 +28,10 @@ function FilterForm() {
     const [periods,setPeriods] = useState({});         // { u3: 3, ro: 24, ... }
     const [adminComments,setAdminComments] = useState("");
     const [saving,setSaving] = useState(false);
+    const [roundsVersion,setRoundsVersion] = useState(0);  // bumped to reload the rounds after a save
+    const [missingOpen,setMissingOpen] = useState(false);  // recording "missing filter information"
+    const [missingAfter,setMissingAfter] = useState("");   // id of the known round it follows
+    const [missingComment,setMissingComment] = useState("");
 
     // Clients list, loaded when the form is opened
     useEffect(()=>{
@@ -80,12 +84,40 @@ function FilterForm() {
             setRoundsLoading(false);
         })();
         return () => { cancelled = true; };
-    },[selectedClient?._id, systemId]);
+    },[selectedClient?._id, systemId, roundsVersion]);
 
     const selectedSystem = systems.find((s) => s._id === systemId);
 
+    // Known rounds a "missing filter information" entry can follow, newest first; the ones that
+    // already have such an entry after them are marked (one entry per gap)
+    const dayOf = (iso) => String(iso || "").slice(0, 10);
+    const knownRounds = [...rounds].filter((r) => !r.missing).reverse().map((r) => ({
+        ...r,
+        hasMissingAfter: rounds.some((m) => m.missing && dayOf(m.missingAfter) === dayOf(r.changedOn || r.roundDate)),
+    }));
+    const roundLabel = (r) => `${r.changeCycle === "Installation" ? "Installation" : `Filter change ${r.changeCycleIndex}`} · ${new Date(r.roundDate).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric", timeZone:"UTC"})}`;
+
+    const saveMissing = async () => {
+        if(saving) return;
+        if(!missingAfter){ toast.error("Choose the recorded change the missing information comes after"); return; }
+        setSaving(true);
+        try {
+            const res = await saveMissingRound({ clientId: selectedClient._id, systemId, afterRoundId: missingAfter, adminComments: missingComment });
+            if(res?.status === 201){
+                toast.success(res.message || "Missing filter information recorded");
+                setMissingOpen(false); setMissingAfter(""); setMissingComment("");
+                setRoundsVersion((v) => v + 1);   // stay on this client: the next round can follow
+            } else {
+                toast.error(res?.message || "Could not record the missing filter information");
+            }
+        } finally {
+            setSaving(false);
+        }
+    };
+
     // getFilterData returns the rounds oldest first by change date
-    const latestRound = rounds[rounds.length - 1];
+    // The latest round with known filters (missing-information entries never count)
+    const latestRound = [...rounds].reverse().find((r) => !r.missing);
     // The server numbers filter changes by date, so the form only needs installation vs change
     const nextRound = rounds.length ? "change" : "Installation";
 
@@ -96,6 +128,9 @@ function FilterForm() {
         setChangedOn("");
         setPeriods({});
         setAdminComments("");
+        setMissingOpen(false);
+        setMissingAfter("");
+        setMissingComment("");
     };
 
     // Picking the round fills in sensible defaults: the installation covers all four filters
@@ -203,6 +238,47 @@ function FilterForm() {
                             {filters.length > 0 && <button type="button" onClick={()=>setFilters([])} className="m-4.5 flex w-full justify-center rounded bg-danger p-3 font-medium text-white hover:bg-opacity-90">Clear All</button>}
                         </div>
                     </div>
+
+                    {/* A replacement the records show without its date or filters (a dash in the sheet) */}
+                    {knownRounds.length > 0 && (
+                        <div className="mt-2 rounded-xl border border-dashed border-amber-300 p-4 dark:border-amber-500/40">
+                            {!missingOpen ? (
+                                <button type="button" onClick={() => setMissingOpen(true)} className="text-sm font-medium text-primary hover:underline">
+                                    + Record missing filter information instead
+                                </button>
+                            ) : (
+                                <div className="space-y-4">
+                                    <div>
+                                        <p className="text-sm font-medium text-black dark:text-white">Missing filter information</p>
+                                        <p className="text-xs text-body dark:text-bodydark">For a replacement the records show (a dash in the sheet) without its date or filters. It is numbered like any change but changes no due dates and sends no reminders. One entry per gap.</p>
+                                    </div>
+                                    <div>
+                                        <label htmlFor="missingAfter" className="mb-1.5 block text-sm font-medium text-black dark:text-white">It happened after</label>
+                                        <select id="missingAfter" value={missingAfter} onChange={(e) => setMissingAfter(e.target.value)}
+                                            className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary dark:border-form-strokedark dark:bg-form-input dark:text-white">
+                                            <option value="">Choose the recorded change before the gap...</option>
+                                            {knownRounds.map((r) => (
+                                                <option key={r._id} value={r._id} disabled={r.hasMissingAfter}>
+                                                    {roundLabel(r)}{r.hasMissingAfter ? " (already has a missing-information entry)" : ""}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label htmlFor="missingComment" className="mb-1.5 block text-sm font-medium text-black dark:text-white">Admin comments</label>
+                                        <input id="missingComment" value={missingComment} onChange={(e) => setMissingComment(e.target.value)} placeholder="e.g. dashes in the sheet after the 12/10/2025 overhaul"
+                                            className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary dark:border-form-strokedark dark:bg-form-input dark:text-white" />
+                                    </div>
+                                    <div className="flex gap-3">
+                                        <button type="button" onClick={saveMissing} disabled={saving} className="rounded bg-primary px-5 py-2.5 text-sm font-medium text-white hover:bg-opacity-90 disabled:opacity-60">
+                                            {saving ? "Saving..." : "Save missing filter information"}
+                                        </button>
+                                        <button type="button" onClick={() => { setMissingOpen(false); setMissingAfter(""); setMissingComment(""); }} className="rounded border border-stroke px-5 py-2.5 text-sm font-medium dark:border-strokedark">Cancel</button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
                 }
 

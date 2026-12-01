@@ -14,7 +14,7 @@ import Notification from "@/lib/db/models/Notification";
 import ProcessingQueue from "@/lib/db/models/ProcessingQueue";
 import moment from "moment";
 import { normalizeKenyanPhone } from "@/lib/utils/phone";
-import { sortRounds, roundDate } from "@/lib/utils/filterRounds";
+import { sortRounds, roundDate, isMissingRound } from "@/lib/utils/filterRounds";
 import { sendEmail } from "@/lib/utils/notificationService";
 import crypto from "crypto";
 import mongoose from "mongoose";
@@ -408,8 +408,10 @@ export const saveFilterInfo = async ({clientId, systemId, changeCycle, changedOn
         const isInstallation = changeCycle === "Installation";
         if(isInstallation && changed.length !== FILTER_CODES.length) return {status:422, message:"The installation round needs all four filters."};
 
-        // The system's rounds in date order (see filterRounds.js); "latest" is by change date
-        const rounds = sortRounds(await Filter.find(systemRecordsQuery(system, systems)));
+        // The system's rounds in date order (see filterRounds.js); "latest" is by change date.
+        // Missing-information rounds only take part in the numbering: due dates come from known rounds.
+        const allRounds = sortRounds(await Filter.find(systemRecordsQuery(system, systems)));
+        const rounds = allRounds.filter((r) => !isMissingRound(r));
         const latest = rounds[rounds.length - 1];
         if(isInstallation && rounds.some((r) => r.changeCycle === "Installation")) {
             return {status:422, message:"This purification system already has an installation round. Choose a filter change instead."};
@@ -502,12 +504,7 @@ export const saveFilterInfo = async ({clientId, systemId, changeCycle, changedOn
         }
 
         // Number the filter changes 1, 2, 3... in date order, so a round filled in later slots into place
-        const ordered = sortRounds([...rounds, filterInfo]).filter((r) => r.changeCycle !== "Installation");
-        const renumber = ordered
-            .map((r, i) => ({r, n:i + 1}))
-            .filter(({r, n}) => r.changeCycleIndex !== n || r.changeCycle !== String(n))
-            .map(({r, n}) => ({updateOne:{filter:{_id:r._id}, update:{$set:{changeCycleIndex:n, changeCycle:String(n)}}}}));
-        if(renumber.length) await Filter.bulkWrite(renumber);
+        const ordered = await renumberRounds([...allRounds, filterInfo]);
         const number = isInstallation ? 0 : ordered.findIndex((r) => String(r._id) === String(filterInfo._id)) + 1;
         const label = isInstallation ? "installation" : `filter change ${number}`;
 
@@ -533,6 +530,106 @@ export const saveFilterInfo = async ({clientId, systemId, changeCycle, changedOn
         return {status:500, message:error.message};
     }
 }
+// Numbers a system's filter changes 1, 2, 3... in date order (missing-information rounds included:
+// they are changes too). Returns the changes in that order.
+async function renumberRounds(rounds){
+    const ordered = sortRounds(rounds).filter((r) => r.changeCycle !== "Installation");
+    const renumber = ordered
+        .map((r, i) => ({r, n:i + 1}))
+        .filter(({r, n}) => r.changeCycleIndex !== n || r.changeCycle !== String(n))
+        .map(({r, n}) => ({updateOne:{filter:{_id:r._id}, update:{$set:{changeCycleIndex:n, changeCycle:String(n)}}}}));
+    if(renumber.length) await Filter.bulkWrite(renumber);
+    return ordered;
+}
+
+/**
+ * Records "missing filter information": a replacement the records show happened (a dash in the
+ * sheet) without its date or filters, placed right after one of the system's known rounds.
+ * It is numbered like any change, but changes no due dates and never triggers reminders.
+ * input: { clientId, systemId, afterRoundId, adminComments }
+ */
+export const saveMissingRound = async ({clientId, systemId, afterRoundId, adminComments}) => {
+    try {
+        const user = (await auth())?.user;
+        if(!user) return notSignedIn();
+        if(!isValidObjectId(clientId)) return {status:404, message:"Client not found."};
+        await db.connect();
+        const client = await Client.findById(clientId).select("firstName lastName");
+        if(!client) return {status:404, message:"Client not found."};
+        const {system, systems, error:systemError} = await resolveClientSystem(clientId, systemId);
+        if(systemError) return {status:422, message:systemError};
+        const systemName = systems.length > 1 ? ` (${labelOf(system)})` : "";
+
+        const allRounds = sortRounds(await Filter.find(systemRecordsQuery(system, systems)));
+        const after = allRounds.find((r) => String(r._id) === String(afterRoundId) && !isMissingRound(r));
+        if(!after) return {status:422, message:"Choose the recorded change the missing information comes after."};
+        const afterDay = toDateOnly(roundDate(after));
+        // One entry per gap: a run of dashes means "at least one replacement here"
+        if(allRounds.some((r) => isMissingRound(r) && toDateOnly(r.missingAfter).getTime() === afterDay.getTime())){
+            return {status:422, message:"There is already a \"missing filter information\" entry after that change."};
+        }
+
+        const missingRound = new Filter({
+            clientId,
+            systemId: system._id,
+            missing: true,
+            missingAfter: afterDay,
+            // Required fields: the due dates of the change it follows (they don't change)
+            u3_ChangeDate: after.u3_ChangeDate,
+            ro_ChangeDate: after.ro_ChangeDate,
+            pc_ChangeDate: after.pc_ChangeDate,
+            rc_ChangeDate: after.rc_ChangeDate,
+            changeCycle: "0",                // numbered below, by position
+            changeCycleIndex: 0,
+            filtersChanged: [],
+            filterChangeHistory: [],
+            adminId: user._id,
+            comments: String(adminComments ?? "").trim(),
+            status: FILTER_CODES.map((code) => ({filterName:code, status:"Replaced"})),   // never reminded
+        });
+        await missingRound.save();
+        const ordered = await renumberRounds([...allRounds, missingRound]);
+        const number = ordered.findIndex((r) => String(r._id) === String(missingRound._id)) + 1;
+
+        await new AdminActivity({
+            name: "CLIENT FILTER REGISTRATION",
+            activity: { admin: user.name, adminId: user._id,
+                action: `Recorded missing filter information for ${client.firstName} ${client.lastName}${systemName} (filter change ${number}, after ${formatDay(afterDay)})` },
+            date: Date.now()
+        }).save();
+        return {status:201, message:`Missing filter information recorded as filter change ${number} for ${client.firstName} ${client.lastName}${systemName}`};
+    } catch (error) {
+        return {status:500, message:error.message};
+    }
+}
+
+/** Removes a "missing filter information" entry (e.g. once the real change has been found and entered). */
+export const removeMissingRound = async ({filterId}) => {
+    try {
+        const user = (await auth())?.user;
+        if(!user) return notSignedIn();
+        if(!isValidObjectId(filterId)) return {status:404, message:"Entry not found."};
+        await db.connect();
+        const entry = await Filter.findById(filterId);
+        if(!entry || !isMissingRound(entry)) return {status:404, message:"That entry no longer exists, or it isn't a missing-information entry."};
+        const client = await Client.findById(entry.clientId).select("firstName lastName");
+        const others = entry.systemId
+            ? await Filter.find({systemId: entry.systemId, _id: {$ne: entry._id}})
+            : await Filter.find({clientId: entry.clientId, _id: {$ne: entry._id}});
+        await Filter.deleteOne({_id: entry._id});
+        await renumberRounds(others);
+        await new AdminActivity({
+            name: "CLIENT EDIT FILTER INFO",
+            activity: { admin: user.name, adminId: user._id,
+                action: `Removed a missing filter information entry (after ${formatDay(entry.missingAfter)}) for ${client ? `${client.firstName} ${client.lastName}` : "a client"}` },
+            date: Date.now()
+        }).save();
+        return {status:200};
+    } catch (error) {
+        return {status:500, message:error.message};
+    }
+}
+
 // A purification system's rounds (the client's only system when systemId is not given)
 export const getFilterData = async (id, systemId) => {
     try {
@@ -561,6 +658,8 @@ export const getFilterData = async (id, systemId) => {
                 changeCycle:filter.changeCycle,
                 changeCycleIndex:filter.changeCycleIndex,
                 filtersChanged:filter.filtersChanged,
+                missing: filter.missing === true,
+                missingAfter: filter.missingAfter ? filter.missingAfter.toISOString() : null,
                 adminId:filter.adminId,
                 comments:filter.comments,
             }
