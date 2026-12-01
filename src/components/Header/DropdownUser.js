@@ -10,10 +10,20 @@ const DropdownUser = () => {
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const session = useSession();
   const router = useRouter();
+  // A failed session check (e.g. the network dropped for a moment) also reads as "unauthenticated",
+  // which used to send admins to the home page in the middle of their work. Leave only when the
+  // server itself answers that nobody is signed in.
   useEffect(()=>{
-  if(session.status === "unauthenticated"){
-    router.push("/");
-  }
+    if(session.status !== "unauthenticated") return;
+    let cancelled = false;
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then(async (res) => {
+        if(!res.ok) return; // server trouble: stay on the page
+        const current = await res.json(); // null (or no user) when signed out
+        if(!cancelled && !current?.user) router.push("/");
+      })
+      .catch(() => {}); // network error: stay on the page
+    return () => { cancelled = true; };
   },[session.status,router])
   return (
     <ClickOutside onClick={() => setDropdownOpen(false)} className="relative">
