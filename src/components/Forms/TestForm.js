@@ -3,6 +3,8 @@ import {useState, useEffect} from 'react';
 import DatePicker from '../FormElements/DatePicker/DatePicker';
 import { useForm } from 'react-hook-form';
 import {getClients, saveTestInfo } from '@/actions/server';
+import { getClientSystems } from '@/actions/purificationSystems';
+import SystemPicker from '../PurificationSystems/SystemPicker';
 import useColorMode from '@/hooks/useColorMode';
 import { UploadButton } from '@/lib/utils/uploadthing';
 import toast from 'react-hot-toast';
@@ -13,6 +15,27 @@ function TestForm() {
     const {register:register3, handleSubmit:handleSubmit3, formState:{errors:errors3}, setValue} = useForm();
     const [testFormOpen, setTestFormOpen] = useState(false);
     const [testClient, setTestClient] = useState(""); // client chosen in the picker
+    const [systems, setSystems] = useState([]);       // that client's purification systems
+    const [systemsLoading, setSystemsLoading] = useState(false);
+    const [systemId, setSystemId] = useState("");     // the system whose water was tested
+
+    useEffect(() => {
+        setSystemId("");
+        if (!testClient?._id) { setSystems([]); return; }
+        let cancelled = false;
+        (async () => {
+            setSystemsLoading(true);
+            const res = await getClientSystems(testClient._id);
+            if (cancelled) return;
+            const list = res.systems || [];
+            setSystems(list);
+            const active = list.filter((s) => s.isActive);
+            if (list.length === 1) setSystemId(list[0]._id);
+            else if (active.length === 1) setSystemId(active[0]._id);
+            setSystemsLoading(false);
+        })();
+        return () => { cancelled = true; };
+    }, [testClient?._id]);
     const [inputRows, setInputRows] = useState([]);
     const [nextId, setNextId] = useState(0);
     const [clients, setClients] = useState([]);
@@ -27,8 +50,9 @@ function TestForm() {
         testDates: {}
     });
     
-    // Load clients only once when component mounts
+    // Load clients each time the form is opened, so clients registered since appear
     useEffect(() => {
+        if (!testFormOpen) return;
         const fetchClients = async () => {
             setClientsLoading(true);
             try {
@@ -48,7 +72,7 @@ function TestForm() {
             }
         }
         fetchClients();
-    }, []); // No dependency on colorMode
+    }, [testFormOpen]);
 
     const addRow = () => {
         const id = nextId;
@@ -203,6 +227,10 @@ function TestForm() {
         if (!validateForm()) {
             return;
         }
+        if (!systemId) {
+            toast.error(systems.length ? "Choose the purification system whose water was tested" : "This client has no purification system yet");
+            return;
+        }
         
         try {
             // Transform test data for backend
@@ -221,7 +249,7 @@ function TestForm() {
                 date: fTDate
             };
     
-            const res = await saveTestInfo(fluorideTest, groupedTests, formData.testClient);
+            const res = await saveTestInfo(fluorideTest, groupedTests, formData.testClient, systemId);
             
             if (res.status === 201) {
                 toast.success(res.message);
@@ -263,6 +291,9 @@ function TestForm() {
                             }}
                         />
                         {errors3?.testClient && <div className='text-rose-500'>{errors3?.testClient?.message}</div>}
+                        {testClient && (
+                            <SystemPicker systems={systems} loading={systemsLoading} value={systemId} onChange={setSystemId} clientId={testClient._id} />
+                        )}
                     </div>
               
                     <div className="p-6.5">

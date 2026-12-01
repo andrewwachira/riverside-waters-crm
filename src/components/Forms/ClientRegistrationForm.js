@@ -1,113 +1,169 @@
 "use client";
-import {useState,useEffect} from 'react';
-import DatePicker from '../FormElements/DatePicker/DatePicker';
-import { useForm } from 'react-hook-form';
-import { createClientForm} from '@/actions/server';
-import useColorMode from '@/hooks/useColorMode';
+import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import { createClientWithSystem, getClients } from '@/actions/server';
+import { savePurificationSystem } from '@/actions/purificationSystems';
+import { getSystemTypes } from '@/actions/systemTypes';
 import { validateKenyanPhone } from '@/lib/utils/phone';
+import ClientSelect from '../FormElements/ClientSelect';
+import SystemFields, { EMPTY_SYSTEM, Field, inputClass, systemPayload, systemProblem } from '../PurificationSystems/SystemFields';
 
+const EMPTY_CLIENT = { firstName: "", lastName: "", phoneNumber: "", contactName: "", contactCell: "" };
+
+// Form 1: registers a new client together with their first purification system, or adds another
+// purification system (a second location, a second machine) to an existing client.
 function ClientRegistrationForm() {
+    const [open, setOpen] = useState(false);
+    const [mode, setMode] = useState("new");            // "new" | "existing"
+    const [types, setTypes] = useState([]);
+    const [clients, setClients] = useState([]);
+    const [clientsLoading, setClientsLoading] = useState(false);
+    const [existingClient, setExistingClient] = useState("");
+    const [client, setClient] = useState(EMPTY_CLIENT);
+    const [system, setSystem] = useState(EMPTY_SYSTEM);
+    const [saving, setSaving] = useState(false);
 
-    const [colorMode] = useColorMode();
-    const {register,handleSubmit,formState:{errors},reset} = useForm();
-    const [clientFormOpen,setClientFormOpen] = useState(false); 
-    const [doiErr,setDoiErr] = useState(null);
-    const [doi,setDoi] = useState(null);
+    // Types for the choice (archived ones are not offered for new installations)
+    useEffect(() => {
+        if (!open) return;
+        (async () => {
+            const res = await getSystemTypes();
+            const active = (res.types || []).filter((t) => t.isActive);
+            setTypes(active);
+            if (active.length === 1) setSystem((s) => ({ ...s, systemTypeId: s.systemTypeId || active[0]._id }));
+        })();
+    }, [open]);
 
+    // Clients, for adding a system to an existing one
+    useEffect(() => {
+        if (!open || mode !== "existing" || clients.length) return;
+        (async () => {
+            setClientsLoading(true);
+            const list = await getClients();
+            if (Array.isArray(list)) setClients(list);
+            else toast.error(list?.message || list?.error || "Failed to load clients", { id: "clients-load-error" });
+            setClientsLoading(false);
+        })();
+    }, [open, mode, clients.length]);
 
+    const setClientField = (key) => (e) => setClient((c) => ({ ...c, [key]: e.target.value }));
+    const reset = () => { setClient(EMPTY_CLIENT); setSystem({ ...EMPTY_SYSTEM, systemTypeId: types.length === 1 ? types[0]._id : "" }); setExistingClient(""); };
 
-    useEffect( ()=>{
-         
-    },[colorMode])
-
-    //DOI means Date of Installation. A date that could be in the future,present or past.
-    const getDOIDate= (date) => {
-        setDoi(date);
-        setDoiErr(false);
-    }
-     const handleClientRegistration = async({firstName,lastName,phoneNumber,county,residence,contactName,contactCell}) => {
-            if(!doi){
-                setDoiErr(true);
-                return
-            }
-            try {
-                const saveClient = await createClientForm(firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi);
-                if (saveClient.status === 201) {
-                    reset();
-                    setClientFormOpen(false);
-                    toast.success("Client created successfully");
-                }else{
-                    toast.error(saveClient.error || saveClient.message || "Could not register the client")
-                }
-            } catch (error) {
-                toast.error(error.message);
-            }
-            
+    const submit = async (e) => {
+        e.preventDefault();
+        if (saving) return;
+        if (mode === "new") {
+            if (!client.firstName.trim() || !client.lastName.trim()) { toast.error("Enter the client's first and last name"); return; }
+            const phone = validateKenyanPhone(client.phoneNumber);
+            if (phone !== true) { toast.error(phone); return; }
+            if (client.contactCell.trim() && validateKenyanPhone(client.contactCell) !== true) { toast.error("Enter a valid Kenyan mobile number for the secondary contact, or leave it blank"); return; }
+        } else if (!existingClient?._id) {
+            toast.error("Choose the client"); return;
         }
+        const problem = systemProblem(system, validateKenyanPhone);
+        if (problem) { toast.error(problem); return; }
+
+        setSaving(true);
+        try {
+            const res = mode === "new"
+                ? await createClientWithSystem({ ...client, system: systemPayload(system) })
+                : await savePurificationSystem({ clientId: existingClient._id, ...systemPayload(system) });
+            if (res.status === 201) {
+                toast.success(mode === "new"
+                    ? `${client.firstName.trim()} ${client.lastName.trim()} registered with their purification system`
+                    : `Purification system added for ${existingClient.firstName} ${existingClient.lastName}`);
+                reset();
+                setOpen(false);
+            } else {
+                toast.error(res.error || res.message || "Could not save");
+            }
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const tab = (value, label) => (
+        <button type="button" onClick={() => setMode(value)} aria-pressed={mode === value}
+            className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium transition ${mode === value ? "bg-white text-primary shadow dark:bg-boxdark" : "text-body hover:text-primary dark:text-bodydark"}`}>
+            {label}
+        </button>
+    );
+    const sectionTitle = (text) => <h4 className="mb-4 text-xs font-semibold uppercase tracking-wide text-body dark:text-bodydark">{text}</h4>;
+
+    const primary = mode === "new"
+        ? { name: `${client.firstName} ${client.lastName}`.trim(), phoneNumber: client.phoneNumber }
+        : existingClient && { name: `${existingClient.firstName} ${existingClient.lastName}`, phoneNumber: existingClient.phoneNumber };
+    const secondary = mode === "new"
+        ? { name: client.contactName.trim(), phoneNumber: client.contactCell }
+        : existingClient && { name: existingClient.contactName || "", phoneNumber: existingClient.contactCell || "" };
+
     return (
-        <>
         <div className="flex m-5 flex-col gap-9 z-40">
             <div className="rounded-sm border border-stroke bg-white shadow-default dark:border-strokedark dark:bg-boxdark">
-                <div onClick={()=>setClientFormOpen(!clientFormOpen)} className="border-b border-stroke px-6.5 py-4 bg-blue-900 rounded-md dark:border-strokedark flex justify-between cursor-pointer">
+                <div onClick={() => setOpen(!open)} className="border-b border-stroke px-6.5 py-4 bg-blue-900 rounded-md dark:border-strokedark flex justify-between cursor-pointer">
                     <h3 className="font-medium text-white dark:text-white">FORM 1 - Client Registration Form</h3>
-                    <div> {/* the header already toggles; a second handler here undid the click */}
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={24} height={24} className={ !clientFormOpen ? `rotate-0 transition ease-in-out` : "rotate-45 transition ease-in-out"} color={"#fff"} fill={"none"}>
+                    <div>
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={24} height={24} className={!open ? `rotate-0 transition ease-in-out` : "rotate-45 transition ease-in-out"} color={"#fff"} fill={"none"}>
                             <path d="M12 4V20" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                             <path d="M4 12H20" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                     </div>
                 </div>
-                <form action="#" id="client-registration-form" onSubmit={handleSubmit(handleClientRegistration)} className={`overflow-hidden transition-all duration-500 ease-in-out ${ clientFormOpen ? "max-h-[2000px] opacity-100" : "max-h-0 opacity-0" }`}>
-                    <div className="p-6.5">
-                        <div className="mb-4.5 flex flex-col gap-6 xl:flex-row">
-                            <div className="w-full xl:w-1/2">
-                                <label className="mb-3 block text-sm font-medium text-black dark:text-white">First name<span className="text-meta-1">*</span></label>
-                                <input name='firstName' {...register("firstName",{required:"First Name is required"})} placeholder="Enter client's first name" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" type="text ${errors?.firstName && "border-danger"}`}/>
-                                {errors.firstName && <div className='text-rose-500'>{errors?.firstName?.message}</div>}
-                            </div>
-                            <div className="w-full xl:w-1/2">
-                                <label className="mb-3 block text-sm font-medium text-black dark:text-white">Last name<span className="text-meta-1">*</span></label>
-                                <input name="lastName" {...register("lastName",{required:"Last Name is required"})} placeholder="Enter client's last name" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" type="text ${errors?.lastName && "border-danger"}`}/>
-                                {errors.lastName && <div className='text-rose-500'>{errors?.lastName?.message}</div>}
-                            </div>
+                <form id="client-registration-form" onSubmit={submit} noValidate className={`overflow-hidden transition-all duration-500 ease-in-out ${open ? "max-h-[3000px] opacity-100" : "max-h-0 opacity-0"}`}>
+                    <div className="space-y-8 p-6.5">
+                        <div className="flex gap-1 rounded-xl bg-gray-2 p-1 dark:bg-meta-4" role="group" aria-label="What to register">
+                            {tab("new", "New client")}
+                            {tab("existing", "Add a system to an existing client")}
                         </div>
-                        <div className="mb-4.5">
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">Phone Number<span className="text-meta-1">*</span></label>
-                            <input name="phoneNumber" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0720 123 123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="tel"/>
-                            {errors.phoneNumber && <div className='text-rose-500'>{errors?.phoneNumber?.message}</div>}
-                        </div>
-                        <div className='mb-4.5'>
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">County<span className="text-meta-1">*</span></label>
-                            <input name="county" {...register("county",{required:"County is required"})} placeholder="e.g Kisumu" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.county && "border-danger"}`} type="text"/>
-                            {errors.county && <div className='text-rose-500'>{errors?.county?.message}</div>}
 
-                        </div>
-                        <div className="mb-4.5">
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">Residence<span className="text-meta-1">*</span></label>
-                            <input name="residence" {...register("residence",{required:"Residence is required"})} placeholder="Enter client's residence"className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.residence && "border-danger"}`} type="text"/>
-                            {errors.residence && <div className='text-rose-500'>{errors?.residence?.message}</div>}
-                        </div>
-                        <div className="mb-4.5">
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">Contact Person Name</label>
-                            <input name="contactName" {...register("contactName",)}  placeholder="Enter Client's contact person" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactName && "border-danger"}`} type="text"/>
-                            {errors.contactName && <div className='text-rose-500'>{errors?.contactName?.message}</div>}
-                        </div>
-                        <div className="mb-4.5">
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">Contact Person Phone Number</label>
-                            <input name="contactCell" {...register("contactCell",{validate:(v)=> !v || validateKenyanPhone(v)})}  placeholder="0720 123 123 (optional)" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactCell && "border-danger"}`} type="tel"/>
-                            {errors.contactCell && <div className='text-rose-500'>{errors?.contactCell?.message}</div>}
-                        </div>
-                        <div className="mb-4.5">
-                            <div className="my-4.5"><DatePicker inputName="doi"  getDatefn={getDOIDate} Err={doiErr}  labelName={<><span>Date of Installation</span><span className="text-meta-1">*</span></>}/></div>   
-                        </div>
-                        <button type='submit' className="flex w-full justify-center rounded bg-primary p-3 font-medium text-gray hover:bg-opacity-90">Save Client</button>
+                        {mode === "new" ? (
+                            <section>
+                                {sectionTitle("Client")}
+                                <div className="space-y-5">
+                                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                                        <Field label="First name" htmlFor="client-firstName" required>
+                                            <input id="client-firstName" value={client.firstName} onChange={setClientField("firstName")} placeholder="Client's first name" className={inputClass} />
+                                        </Field>
+                                        <Field label="Last name" htmlFor="client-lastName" required>
+                                            <input id="client-lastName" value={client.lastName} onChange={setClientField("lastName")} placeholder="Client's last name" className={inputClass} />
+                                        </Field>
+                                    </div>
+                                    <Field label="Phone number (primary contact)" htmlFor="client-phone" required hint="Filter reminders go to this number unless a system has another onsite contact.">
+                                        <input id="client-phone" type="tel" value={client.phoneNumber} onChange={setClientField("phoneNumber")} placeholder="0720 123 123" className={inputClass} />
+                                    </Field>
+                                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                                        <Field label="Secondary contact name" htmlFor="client-contactName" hint="Another way to reach the client (optional)">
+                                            <input id="client-contactName" value={client.contactName} onChange={setClientField("contactName")} placeholder="e.g. spouse, office manager" className={inputClass} />
+                                        </Field>
+                                        <Field label="Secondary contact phone" htmlFor="client-contactCell">
+                                            <input id="client-contactCell" type="tel" value={client.contactCell} onChange={setClientField("contactCell")} placeholder="0720 123 123 (optional)" className={inputClass} />
+                                        </Field>
+                                    </div>
+                                </div>
+                            </section>
+                        ) : (
+                            <section>
+                                {sectionTitle("Client")}
+                                <ClientSelect clients={clients} value={existingClient} loading={clientsLoading}
+                                    onChange={(c) => { setExistingClient(c); setSystem((s) => ({ ...s, contactKind: "primary" })); }} />
+                            </section>
+                        )}
+
+                        <section>
+                            {sectionTitle(mode === "new" ? "Their purification system" : "The new purification system")}
+                            <SystemFields value={system} onChange={setSystem} types={types} primary={primary} secondary={secondary} idPrefix="form1-system" />
+                        </section>
+
+                        <button type="submit" disabled={saving} className="flex w-full justify-center rounded bg-primary p-3 font-medium text-gray hover:bg-opacity-90 disabled:opacity-60">
+                            {saving ? "Saving..." : mode === "new" ? "Save Client" : "Add Purification System"}
+                        </button>
                     </div>
                 </form>
             </div>
         </div>
-        </>
-  )
+    );
 }
 
-export default ClientRegistrationForm
+export default ClientRegistrationForm;

@@ -4,6 +4,9 @@
 import ProcessingQueue from '@/lib/db/models/ProcessingQueue';
 import Filter from '@/lib/db/models/Filter';
 import Notification from '@/lib/db/models/Notification';
+import PurificationSystem from '@/lib/db/models/PurificationSystem';
+// Needed for .populate('clientId') below: the cron's fresh instance may not have loaded it yet
+import '@/lib/db/models/Client';
 import { sendAndLog } from '@/lib/utils/messaging';
 import { sendFilterReminder } from '@/lib/queue/reminders';
 
@@ -214,7 +217,14 @@ async function processNotificationRetry(task) {
         return { skipped: true, reason: 'Client account is inactive' };
     }
 
-    // Attempt to resend based on notification type
+    // Purification system was deactivated after the reminder failed: don't retry it either
+    if (notification.systemId && !(await PurificationSystem.exists({ _id: notification.systemId, isActive: { $ne: false } }))) {
+        notification.nextRetryAt = null;
+        await notification.save();
+        return { skipped: true, reason: 'Purification system is inactive' };
+    }
+
+    // Attempt to resend based on notification type (to the number it was meant for: notification.channel)
     if (notification.type === 'SMS') {
         const client = notification.clientId;
         const outcome = await sendAndLog({

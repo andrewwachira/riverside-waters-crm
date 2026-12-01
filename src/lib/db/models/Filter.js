@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 const filterSchema = new mongoose.Schema(
     {
         clientId:{type:mongoose.Schema.Types.ObjectId,ref:"Client",required:true},
+        // The purification system these filters belong to (rounds are ordered per system)
+        systemId:{type:mongoose.Schema.Types.ObjectId,ref:"PurificationSystem"},
         // The day the filters in this round were actually installed / changed.
         // Rounds saved before this field existed don't have it (use createdAt as "recorded on").
         changedOn: {type:Date},

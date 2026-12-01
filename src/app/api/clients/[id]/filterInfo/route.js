@@ -4,6 +4,7 @@ import {auth } from "@/auth";
 import db from "@/lib/db";
 import mongoose from "mongoose";
 import { latestRoundOf } from "@/lib/utils/filterRounds";
+import { resolveClientSystem, systemRecordsQuery, labelOf } from "@/lib/purificationSystems/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,12 +21,15 @@ export async function GET(request,{params}) {
             return res.json({status:404, error:"Client not found."});
         }
         await db.connect();
+        // One purification system's rounds (?system=<id>; the client's only system when not given)
+        const {system, systems, error} = await resolveClientSystem(clientId, request.nextUrl.searchParams.get("system") || undefined);
+        if(error) return res.json({status:422, error});
         // Latest by change date, not by when it was saved (older rounds can be entered later)
-        const latest = latestRoundOf(await Filter.find({clientId}));
+        const latest = latestRoundOf(await Filter.find(systemRecordsQuery(system, systems)));
         if(!latest){
-            return res.json({status:404, error:"This client has no filter information yet. Add it from the Filter Info Form first."});
+            return res.json({status:404, error:"This purification system has no filter information yet. Add it from the Filter Info Form first."});
         }
-        return res.json({status:200, filter:latest});
+        return res.json({status:200, filter:latest, system:{_id:String(system._id), label:labelOf(system), many:systems.length > 1}});
     }catch (error) {
         return res.json({status:500,error:error.message});
     }

@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 const testSchema = new mongoose.Schema(
     {    
         clientId : {type: mongoose.Schema.Types.ObjectId,ref:"Client",required:true},
+        // The purification system whose water was tested
+        systemId : {type: mongoose.Schema.Types.ObjectId,ref:"PurificationSystem"},
         testResults:
             {
                 florideTest: {

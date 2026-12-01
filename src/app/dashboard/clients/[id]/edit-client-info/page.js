@@ -1,149 +1,104 @@
 "use client"
-import React, { useEffect,useState } from 'react'
+import { useEffect, useState } from 'react'
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import toast from 'react-hot-toast';
 import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
-import { useForm } from 'react-hook-form'
 import { editClientData } from '@/actions/server';
-import Error from '@/components/Modals/Error';
-import Success from '@/components/Modals/Success';
-import { useRouter } from 'next/navigation';
 import { validateKenyanPhone } from '@/lib/utils/phone';
-import DatePicker from '@/components/FormElements/DatePicker/DatePicker'
+import { Icon, Panel } from '@/components/ui';
+import { Field, inputClass } from '@/components/PurificationSystems/SystemFields';
 
-function EditClientInfo({params}) {
-  const {register,formState:{errors},handleSubmit,setValue} = useForm();
-  const [loading,setLoading] = useState(false);
-  const [fetchError,setFetchError] = useState(false);
-  const [updateError,setUpdateError] = useState(false);
-  const [error,setError] = useState("");
-  const [updateSuccess,setUpdateSuccess] = useState(false);
-  const [successMessage,setSuccessMessage] = useState("");
-  const [triggerEffect,setTriggerEffect] = useState(false);
+// The client's own details: name, primary phone (reminders go there) and secondary contact.
+// Location and installation date belong to each purification system and are edited there.
+function EditClientInfo({ params }) {
   const router = useRouter();
-  const [doi,setDoi] = useState(false);
-  const [doiErr,setDoiErr] = useState(false);
+  const [form, setForm] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  useEffect(()=>{
-    const getData = async()=>{
-      setLoading(true);
-      let res = await fetch(`/api/clients/${params.id}/clientInfo`);
-      res = await res.json();
-      if(res.status == 200){
-        setValue("firstName",res.client.firstName);
-        setValue("lastName",res.client.lastName);
-        setValue("phoneNumber",res.client.phoneNumber);
-        setValue("county",res.client.county);
-        setValue("residence",res.client.residence);
-        // The API returns the raw client record, where the contact lives under contactPerson.
-        // Reading contactName/contactCell here loaded blanks, and saving then erased the contact.
-        setValue("contactName",res.client.contactPerson?.name ?? "");
-        setValue("contactCell",res.client.contactPerson?.phoneNumber ?? "");
-        setDoi(res.client.dateOfInstallation);
-      }else{
-        setFetchError(res.error);
+  useEffect(() => {
+    (async () => {
+      const res = await fetch(`/api/clients/${params.id}/clientInfo`).then((r) => r.json()).catch(() => null);
+      if (res?.status === 200) {
+        setForm({
+          firstName: res.client.firstName || "",
+          lastName: res.client.lastName || "",
+          phoneNumber: res.client.phoneNumber || "",
+          // The API returns the raw client record, where the contact lives under contactPerson
+          contactName: res.client.contactPerson?.name ?? "",
+          contactCell: res.client.contactPerson?.phoneNumber ?? "",
+        });
+      } else {
+        setLoadError(res?.error || "Could not load this client's details.");
       }
-      setLoading(false);
-    }
-    getData();
+    })();
+  }, [params.id]);
 
-  },[params.id,setValue,triggerEffect]);
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const back = `/dashboard/clients/${params.id}`;
 
-   //DOI means Date of Installation. A date that could be in the future,present or past.
-  const getDOIDate= (date) => {
-    setDoi(date);
-  }
-  const handleEditClient = async({firstName,lastName,phoneNumber,county,residence,contactName,contactCell}) => {
-    const res = await editClientData({clientId:params.id,firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi});
-    if(res.status == 200) {
-      setTriggerEffect(true);
-      setSuccessMessage("Client Update operation was successfull");
-      setUpdateSuccess(true);
-    }else{
-      setError(res.error);
-      setUpdateError(true);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (saving) return;
+    if (!form.firstName.trim() || !form.lastName.trim()) { toast.error("Enter the client's first and last name"); return; }
+    const phone = validateKenyanPhone(form.phoneNumber);
+    if (phone !== true) { toast.error(phone); return; }
+    if (form.contactCell.trim() && validateKenyanPhone(form.contactCell) !== true) { toast.error("Enter a valid Kenyan mobile number for the secondary contact, or leave it blank"); return; }
+    setSaving(true);
+    const res = await editClientData({ clientId: params.id, ...form });
+    setSaving(false);
+    if (res.status === 200) {
+      toast.success("Client details updated");
+      router.push(back);
+      router.refresh();
+    } else {
+      toast.error(res.error || "Could not save the client's details");
     }
-  }
-  const onErrRequestClose = () => {
-    setUpdateError(false);
-    setError("");
-  }
-  const onSuccRequestClose = () => {
-    setUpdateSuccess(false);
-    setSuccessMessage("");
-    setTimeout(()=>router.push(`/dashboard/clients/${params.id}`),1000);  
-  }
+  };
+
   return (
     <DefaultLayout>
-        <Breadcrumb pageName="clients" additonalRoute="edit-client-info" />
-        {updateError && <Error onRequestClose={onErrRequestClose} message={error}/>}
-        {updateSuccess && <Success onRequestClose={onSuccRequestClose} message={successMessage}/>}
-        <div className="rounded-sm border border-stroke bg-white shadow-default dark:border-strokedark dark:bg-boxdark">
-            <div className="border-b border-stroke px-6.5 py-4 bg-blue-900 rounded-t-md dark:border-strokedark flex justify-between">
-                <h3 className="font-medium text-white dark:text-white">Edit Client Data Form</h3>
-                <div>
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" color="#fff" fill="none">
-                    <path d="M15.2141 5.98239L16.6158 4.58063C17.39 3.80646 18.6452 3.80646 19.4194 4.58063C20.1935 5.3548 20.1935 6.60998 19.4194 7.38415L18.0176 8.78591M15.2141 5.98239L6.98023 14.2163C5.93493 15.2616 5.41226 15.7842 5.05637 16.4211C4.70047 17.058 4.3424 18.5619 4 20C5.43809 19.6576 6.94199 19.2995 7.57889 18.9436C8.21579 18.5877 8.73844 18.0651 9.78375 17.0198L18.0176 8.78591M15.2141 5.98239L18.0176 8.78591" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    <path d="M11 20H17" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-                </div>
+      <Breadcrumb pageName="clients" additonalRoute="edit-client-info" />
+      <Panel icon="user" title="Edit client details"
+        subtitle="Location and installation date belong to each purification system: edit them on the client's page.">
+        {loadError ? (
+          <p className="text-sm text-danger">{loadError}</p>
+        ) : !form ? (
+          <p className="text-sm text-body">Loading...</p>
+        ) : (
+          <form onSubmit={submit} className="max-w-2xl space-y-5" noValidate>
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <Field label="First name" htmlFor="firstName" required>
+                <input id="firstName" value={form.firstName} onChange={set("firstName")} className={inputClass} />
+              </Field>
+              <Field label="Last name" htmlFor="lastName" required>
+                <input id="lastName" value={form.lastName} onChange={set("lastName")} className={inputClass} />
+              </Field>
             </div>
-            <form action="#" id="client-registration-form" onSubmit={handleSubmit(handleEditClient)}>
-              { fetchError ?
-                <div className="w-fit border border-rose-600 rounded-md m-auto my-3 bg-rose-200 p-3 text-rose-800">Error fetching the Data. Details</div>
-                :
-              loading ? 
-              <div className="flex h-full items-center justify-center bg-white dark:bg-black">
-                <div className="h-16 my-3 w-16 animate-spin rounded-full border-4 border-solid border-primary border-t-transparent"></div>
-                <span className="m-3">Loading...</span>
-              </div>
-              :
-                <div className="p-6.5">
-                    <div className="mb-4.5 flex flex-col gap-6 xl:flex-row">
-                        <div className="w-full xl:w-1/2">
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">First name</label>
-                            <input name='firstName' {...register("firstName",{required:"First Name is required"})} placeholder="Enter client's first name" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" type="text ${errors?.firstName && "border-danger"}`}/>
-                            {errors.firstName && <div className='text-rose-500'>{errors?.firstName?.message}</div>}
-                        </div>
-                        <div className="w-full xl:w-1/2">
-                            <label className="mb-3 block text-sm font-medium text-black dark:text-white">Last name</label>
-                            <input name="lastName" {...register("lastName",{required:"Last Name is required"})} placeholder="Enter client's last name" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" type="text ${errors?.lastName && "border-danger"}`}/>
-                            {errors.lastName && <div className='text-rose-500'>{errors?.lastName?.message}</div>}
-                        </div>
-                    </div>
-                    <div className="mb-4.5">
-                        <label className="mb-3 block text-sm font-medium text-black dark:text-white">Phone Number<span className="text-meta-1">*</span></label>
-                        <input name="phoneNumber" {...register("phoneNumber",{required:"Phone number is required", validate: validateKenyanPhone})} placeholder="0720 123 123" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.phoneNumber && "border-danger"}`} type="number"/>
-                        {errors.phoneNumber && <div className='text-rose-500'>{errors?.phoneNumber?.message}</div>}
-                    </div>
-                    <div className="mb-4.5">
-                        <label className="mb-3 block text-sm font-medium text-black dark:text-white">County</label>
-                        <input name="County" {...register("county",{required:"County is required"})} placeholder="Enter client's County"className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.county && "border-danger"}`} type="text"/>
-                        {errors.county && <div className='text-rose-500'>{errors?.county?.message}</div>}
-                    </div>
-                    <div className="mb-4.5">
-                        <label className="mb-3 block text-sm font-medium text-black dark:text-white">Residence</label>
-                        <input name="residence" {...register("residence",{required:"Residence is required"})} placeholder="Enter client's residence"className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.residence && "border-danger"}`} type="text"/>
-                        {errors.residence && <div className='text-rose-500'>{errors?.residence?.message}</div>}
-                    </div>
-                    <div className="mb-4.5">
-                        <label className="mb-3 block text-sm font-medium text-black dark:text-white">Contact Person Name</label>
-                        <input name="contactName" {...register("contactName")}  placeholder="Enter Client's contact person" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactName && "border-danger"}`} type="text"/>
-                        {errors.contactName && <div className='text-rose-500'>{errors?.contactName?.message}</div>}
-                    </div>
-                    <div className="mb-4.5">
-                        <label className="mb-3 block text-sm font-medium text-black dark:text-white">Contact Person Phone Number</label>
-                        <input name="contactCell" {...register("contactCell",{validate:(v)=> !v || validateKenyanPhone(v)})}  placeholder="0720 123 123 (optional)" className={`w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary ${errors?.contactCell && "border-danger"}`} type="tel"/>
-                        {errors.contactCell && <div className='text-rose-500'>{errors?.contactCell?.message}</div>}
-                    </div>
-                    <div className="mb-4.5">
-                            <div className="my-4.5"><DatePicker inputName="doi" prevData={doi}  getDatefn={getDOIDate} Err={doiErr} labelName="Date of Installation"/></div>   
-                    </div>
-                    <button type='submit' className="flex w-full justify-center rounded bg-primary p-3 font-medium text-gray hover:bg-opacity-90">Save Changes</button>
-                </div>
-              }
-            </form>
-        </div>
-        <div className='h-[50vh]'></div>
+            <Field label="Phone number (primary contact)" htmlFor="phoneNumber" required hint="Filter reminders go to this number unless a system has another onsite contact.">
+              <input id="phoneNumber" type="tel" value={form.phoneNumber} onChange={set("phoneNumber")} placeholder="0720 123 123" className={inputClass} />
+            </Field>
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <Field label="Secondary contact name" htmlFor="contactName" hint="Another way to reach the client (optional)">
+                <input id="contactName" value={form.contactName} onChange={set("contactName")} className={inputClass} />
+              </Field>
+              <Field label="Secondary contact phone" htmlFor="contactCell">
+                <input id="contactCell" type="tel" value={form.contactCell} onChange={set("contactCell")} placeholder="0720 123 123 (optional)" className={inputClass} />
+              </Field>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button type="submit" disabled={saving}
+                className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-white transition hover:bg-opacity-90 disabled:opacity-60">
+                <Icon name="check" className="h-4.5 w-4.5" />{saving ? "Saving..." : "Save changes"}
+              </button>
+              <Link href={back} className="rounded-xl border border-stroke px-5 py-2.5 text-sm font-medium transition hover:border-primary hover:text-primary dark:border-strokedark">Cancel</Link>
+            </div>
+          </form>
+        )}
+      </Panel>
+      <div className="h-[20vh]" />
     </DefaultLayout>
   )
 }

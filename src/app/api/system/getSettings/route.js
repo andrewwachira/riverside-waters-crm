@@ -15,7 +15,8 @@ export async function GET() {
         await db.connect();
         // Never send password hashes, reset tokens or the stored rootAdmin credentials to the browser
         const system = await System.findOne().select("-rootAdmin");
-        const users = await User.find().select("name image isSuperAdmin");
+        // Root admin first, then by name
+        const users = await User.find().select("name image isSuperAdmin").sort({ isSuperAdmin: -1, name: 1 });
         return res.json({system,users});
 
     } catch (error) {

@@ -98,7 +98,10 @@ export default function ReminderTable({ rows, showClient = true, emptyText = "No
                                                 {row.clientName}
                                                 {!row.clientActive && <span className="ml-2 text-xs font-normal text-orange-600">(inactive)</span>}
                                             </span>
-                                            <span className="block text-xs text-body dark:text-bodydark">{row.phoneNumber}</span>
+                                            {row.systemLabel && <span className="block truncate text-xs text-body dark:text-bodydark">{row.systemLabel}</span>}
+                                            <span className="block text-xs text-body dark:text-bodydark">
+                                                {row.recipientName ? `SMS to ${row.recipientName} · ` : ""}{row.phoneNumber}
+                                            </span>
                                         </span>
                                     </Link>
                                 </td>

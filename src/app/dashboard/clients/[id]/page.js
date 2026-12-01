@@ -4,12 +4,16 @@ import db from '@/lib/db';
 import Client from '@/lib/db/models/Client';
 import Filter from '@/lib/db/models/Filter';
 import Test from '@/lib/db/models/Test';
+import PurificationSystem from '@/lib/db/models/PurificationSystem';
+import '@/lib/db/models/SystemType';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import mongoose from 'mongoose';
 import { buildReminderRows } from '@/lib/queue/reminders';
 import { sortRounds } from '@/lib/utils/filterRounds';
+import { resolveOnsiteContact, systemLabel } from '@/lib/utils/purificationSystems';
 import ReminderTable from '@/components/Reminders/ReminderTable';
+import SystemStatusButton from '@/components/PurificationSystems/SystemStatusButton';
 import { Icon, Panel, ButtonLink, ActionLink, TONES, fadeUp, initials } from '@/components/ui';
 const ChangeHistoryTab = dynamic(() => import('@/components/ChangeHistoryTab'), {
   ssr: false // Prevent server-side rendering for client components
@@ -42,6 +46,24 @@ function urgency(daysLeft, status) {
   return { tone: 'good', label: `${daysLeft} days left`, bar: 'bg-emerald-500' };
 }
 
+// One tile per filter in a system's latest round: due date, urgency and how much of its life is used
+function filterTilesFor(rounds, installedOn) {
+  const latest = rounds[rounds.length - 1];
+  if (!latest) return [];
+  return FILTERS.map(({ code, name }) => {
+    const due = latest[`${code}_ChangeDate`];
+    const status = latest.status?.find((s) => s.filterName === code)?.status || 'Active';
+    const daysLeft = daysFromToday(due);
+    // When this filter was last changed: the newest round that changed it, else the installation
+    const lastChangedIn = [...rounds].reverse().find((r) => r.filterChangeHistory?.some((h) => h.filterName === code));
+    const prev = lastChangedIn?.filterChangeHistory.find((h) => h.filterName === code)?.prevDate || installedOn;
+    const total = (new Date(due) - new Date(prev)) / DAY_MS;
+    const used = total > 0 ? Math.min(Math.max(((Date.now() - new Date(prev)) / DAY_MS) / total, 0), 1) : 1;
+    return { code, name, due, status, daysLeft, used, u: urgency(daysLeft, status) };
+  });
+}
+const overdueIn = (tiles) => tiles.filter((t) => t.status !== 'Replaced' && t.daysLeft < 0).length;
+
 function DetailRow({ icon, label, children }) {
   return (
     <div className="flex items-start gap-3 py-3">
@@ -63,20 +85,26 @@ function FileLink({ href }) {
   );
 }
 
-async function Clients({params}) {
+function StatusChip({ active, children }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${active ? TONES.good.chip : TONES.warning.chip}`}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />{children ?? (active ? 'Active' : 'Inactive')}
+    </span>
+  );
+}
+
+async function ClientPage({ params, searchParams }) {
   // A malformed id would make findById throw (500 page) instead of showing "Client not found"
   const validId = mongoose.Types.ObjectId.isValid(params.id);
-  let client = null, filterInfo = [], testInfo = [];
+  let client = null, systems = [], allRounds = [], allTests = [];
   if (validId) {
     await db.connect();
-    [client, filterInfo, testInfo] = await Promise.all([
+    [client, systems, allRounds, allTests] = await Promise.all([
       Client.findById(params.id),
-      // Oldest first: the page treats the last entry as the latest test (rounds are sorted below)
-      Filter.find({clientId:params.id}),
-      Test.find({clientId:params.id}).sort({createdAt:1}),
+      PurificationSystem.find({ clientId: params.id }).populate('systemTypeId', 'name').lean(),
+      Filter.find({ clientId: params.id }),
+      Test.find({ clientId: params.id }).sort({ createdAt: 1 }),
     ]);
-    // Oldest first by change date: the page treats the last entry as the latest change round
-    filterInfo = sortRounds(filterInfo);
   }
   if (!client) {
     return (
@@ -90,33 +118,46 @@ async function Clients({params}) {
       </DefaultLayout>
     )
   }
-  // SMS reminders for the filters in the latest replacement round
-  const latestRound = filterInfo[filterInfo.length - 1];
-  const reminderRows = latestRound
-    ? await buildReminderRows([latestRound.toObject()], new Map([[String(client._id), client.toObject()]]))
-    : [];
 
-  const fullName = `${(client.firstName || '').trim()} ${(client.lastName || '').trim()}`.trim();
   const id = String(client._id);
+  const fullName = `${(client.firstName || '').trim()} ${(client.lastName || '').trim()}`.trim();
+  const nameParam = encodeURIComponent(fullName);
+
+  // Active systems first, then by installation date. Records saved before systems existed have no
+  // systemId: they belong to the client's first system.
+  systems.sort((a, b) => ((b.isActive !== false) - (a.isActive !== false)) || (new Date(a.dateOfInstallation) - new Date(b.dateOfInstallation)));
+  const firstSystemId = String([...systems].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))[0]?._id ?? '');
+  const ownerOf = (doc) => String(doc.systemId ?? firstSystemId);
+
+  const view = systems.map((s) => {
+    const sid = String(s._id);
+    const rounds = sortRounds(allRounds.filter((r) => ownerOf(r) === sid));
+    const tiles = filterTilesFor(rounds, s.dateOfInstallation);
+    return {
+      ...s, sid, rounds, tiles,
+      overdue: s.isActive === false ? 0 : overdueIn(tiles),
+      typeName: s.systemTypeId?.name || null,
+      label: systemLabel({ typeName: s.systemTypeId?.name, residence: s.residence, county: s.county }),
+    };
+  });
+  const selected = view.find((s) => s.sid === searchParams?.system) || view.find((s) => s.isActive !== false) || view[0];
+  const many = view.length > 1;
+
+  const rounds = selected?.rounds || [];
+  const latestRound = rounds[rounds.length - 1];
+  const filterTiles = selected?.tiles || [];
+  const testInfo = selected ? allTests.filter((t) => ownerOf(t) === selected.sid) : [];
   const latestTest = testInfo[testInfo.length - 1];
   const fluoride = latestTest?.testResults?.florideTest;
   const reduction = fluoride?.raw > 0 && typeof fluoride?.treated === 'number'
     ? Math.round(((fluoride.raw - fluoride.treated) / fluoride.raw) * 1000) / 10 : null; // one decimal: 99.7%, not a rounded-up 100%
-  const nameParam = encodeURIComponent(fullName);
-
-  // One tile per filter in the latest round: due date, urgency and how much of its life is used
-  const filterTiles = latestRound ? FILTERS.map(({ code, name }) => {
-    const due = latestRound[`${code}_ChangeDate`];
-    const status = latestRound.status?.find((s) => s.filterName === code)?.status || 'Active';
-    const daysLeft = daysFromToday(due);
-    // When this filter was last changed: the newest round that changed it, else the installation
-    const lastChangedIn = [...filterInfo].reverse().find((r) => r.filterChangeHistory?.some((h) => h.filterName === code));
-    const prev = lastChangedIn?.filterChangeHistory.find((h) => h.filterName === code)?.prevDate || client.dateOfInstallation;
-    const total = (new Date(due) - new Date(prev)) / DAY_MS;
-    const used = total > 0 ? Math.min(Math.max(((Date.now() - new Date(prev)) / DAY_MS) / total, 0), 1) : 1;
-    return { code, name, due, status, daysLeft, used, u: urgency(daysLeft, status) };
-  }) : [];
-  const overdueCount = filterTiles.filter((t) => t.status !== 'Replaced' && t.daysLeft < 0).length;
+  // SMS reminders for the filters in the selected system's latest round
+  const reminderRows = latestRound
+    ? await buildReminderRows([latestRound.toObject()], new Map([[id, client.toObject()]]))
+    : [];
+  const totalOverdue = view.reduce((n, s) => n + s.overdue, 0);
+  const onsite = selected && resolveOnsiteContact(selected.onsiteContact, client);
+  const forSystem = many && selected ? ` · ${selected.label}` : '';
 
   const hero = fadeUp(0);
   return (
@@ -132,15 +173,19 @@ async function Clients({params}) {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-2xl font-bold text-black dark:text-white sm:text-3xl">{fullName}</h1>
-                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${client.isActive !== false ? TONES.good.chip : TONES.warning.chip}`}>
-                  <span className="h-1.5 w-1.5 rounded-full bg-current" />{client.isActive !== false ? 'Active' : 'Inactive'}
-                </span>
-                {overdueCount > 0 && <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES.danger.chip}`}>{overdueCount} filter{overdueCount === 1 ? '' : 's'} overdue</span>}
+                <StatusChip active={client.isActive !== false} />
+                {totalOverdue > 0 && <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES.danger.chip}`}>{totalOverdue} filter{totalOverdue === 1 ? '' : 's'} overdue</span>}
               </div>
               <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-body dark:text-bodydark">
                 <a href={`tel:+${client.phoneNumber}`} className="inline-flex items-center gap-1.5 hover:text-primary"><Icon name="phone" className="h-4 w-4" />{client.phoneNumber}</a>
-                <span className="inline-flex items-center gap-1.5"><Icon name="map" className="h-4 w-4" />{[client.residence, client.county].filter(Boolean).join(', ')}</span>
-                <span className="inline-flex items-center gap-1.5"><Icon name="calendar" className="h-4 w-4" />Installed {fmt(client.dateOfInstallation)}</span>
+                {many ? (
+                  <span className="inline-flex items-center gap-1.5"><Icon name="cube" className="h-4 w-4" />{view.length} purification systems</span>
+                ) : selected && (
+                  <>
+                    <span className="inline-flex items-center gap-1.5"><Icon name="map" className="h-4 w-4" />{[selected.residence, selected.county].filter(Boolean).join(', ')}</span>
+                    <span className="inline-flex items-center gap-1.5"><Icon name="calendar" className="h-4 w-4" />Installed {fmt(selected.dateOfInstallation)}</span>
+                  </>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -150,26 +195,81 @@ async function Clients({params}) {
           </div>
         </section>
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-          {/* Details */}
-          <Panel index={1} icon="user" title="Client details" className="xl:col-span-1">
-            <div className="divide-y divide-stroke dark:divide-strokedark">
-              <DetailRow icon="phone" label="Phone number">{client.phoneNumber}</DetailRow>
-              <DetailRow icon="map" label="Residence">{client.residence}</DetailRow>
-              <DetailRow icon="map" label="County">{client.county}</DetailRow>
-              <DetailRow icon="users" label="Contact person">
-                {client.contactPerson?.name ? <>{client.contactPerson.name}{client.contactPerson.phoneNumber && <span className="block text-xs font-normal text-body dark:text-bodydark">{client.contactPerson.phoneNumber}</span>}</> : null}
-              </DetailRow>
-              <DetailRow icon="calendar" label="Date of installation">{fmt(client.dateOfInstallation, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</DetailRow>
-              <DetailRow icon="clock" label="Client since">{fmt(client.createdAt)}</DetailRow>
+        {/* Purification systems */}
+        <Panel index={1} icon="cube" title="Purification systems" count={view.length}
+          subtitle={many ? 'Choose a system to see its filters, reminders, tests and history.' : 'Installed at the client’s location.'}
+          action={<ActionLink href={`/dashboard/clients/${id}/systems/new`} icon="plus">Add system</ActionLink>}>
+          {view.length ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {view.map((s) => {
+                const isSelected = s.sid === selected?.sid;
+                const inactive = s.isActive === false;
+                return (
+                  <Link key={s.sid} href={`/dashboard/clients/${id}?system=${s.sid}`} scroll={false} aria-current={isSelected ? 'true' : undefined}
+                    className={`group rounded-xl border p-4 transition hover:shadow-md ${isSelected ? 'border-primary ring-2 ring-primary/15' : 'border-stroke hover:border-primary/50 dark:border-strokedark'} ${inactive ? 'opacity-70' : ''}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-black dark:text-white">{s.typeName || 'Type not set'}</p>
+                        <p className="truncate text-sm text-body dark:text-bodydark">{[s.residence, s.county].filter(Boolean).join(', ')}</p>
+                      </div>
+                      {inactive ? <StatusChip active={false} />
+                        : s.overdue > 0 ? <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES.danger.chip}`}>{s.overdue} overdue</span>
+                        : s.rounds.length ? <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES.good.chip}`}>Up to date</span>
+                        : <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES.warning.chip}`}>No filter info</span>}
+                    </div>
+                    <p className="mt-2 text-xs text-body dark:text-bodydark">Installed {fmt(s.dateOfInstallation)}{inactive && s.deactivatedAt ? ` · deactivated ${fmt(s.deactivatedAt)}` : ''}</p>
+                  </Link>
+                );
+              })}
             </div>
-          </Panel>
+          ) : (
+            <div className="flex flex-col items-center rounded-xl border border-dashed border-stroke px-6 py-8 text-center dark:border-strokedark">
+              <p className="text-sm">No purification system recorded for this client yet.</p>
+            </div>
+          )}
+        </Panel>
+
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+          <div className="space-y-6 xl:col-span-1">
+            {/* Client */}
+            <Panel index={2} icon="user" title="Client details">
+              <div className="divide-y divide-stroke dark:divide-strokedark">
+                <DetailRow icon="phone" label="Primary contact">{client.phoneNumber}</DetailRow>
+                <DetailRow icon="users" label="Secondary contact">
+                  {client.contactPerson?.name ? <>{client.contactPerson.name}{client.contactPerson.phoneNumber && <span className="block text-xs font-normal text-body dark:text-bodydark">{client.contactPerson.phoneNumber}</span>}</> : null}
+                </DetailRow>
+                <DetailRow icon="clock" label="Client since">{fmt(client.createdAt)}</DetailRow>
+              </div>
+            </Panel>
+
+            {/* Selected system */}
+            {selected && (
+              <Panel index={3} icon="cube" title={many ? selected.label : 'Purification system'}
+                action={<ActionLink href={`/dashboard/clients/${id}/systems/${selected.sid}/edit`} icon="pencil">Edit</ActionLink>}>
+                <div className="divide-y divide-stroke dark:divide-strokedark">
+                  <DetailRow icon="cube" label="Type">{selected.typeName}</DetailRow>
+                  <DetailRow icon="map" label="Location">{[selected.residence, selected.county].filter(Boolean).join(', ')}</DetailRow>
+                  <DetailRow icon="calendar" label="Date of installation">{fmt(selected.dateOfInstallation, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</DetailRow>
+                  <DetailRow icon="user" label={onsite.kind === 'other' ? 'Onsite contact' : `Onsite contact · ${onsite.label.toLowerCase()}`}>
+                    {onsite.name ? <>{onsite.name}{onsite.phoneNumber && <span className="block text-xs font-normal text-body dark:text-bodydark">{onsite.phoneNumber}</span>}</> : null}
+                  </DetailRow>
+                </div>
+                <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-stroke pt-4 dark:border-strokedark">
+                  <StatusChip active={selected.isActive !== false} />
+                  {selected.isActive === false && <span className="text-xs text-body dark:text-bodydark">No reminders are sent for this system.</span>}
+                  <div className="ml-auto">
+                    <SystemStatusButton systemId={selected.sid} label={selected.label} active={selected.isActive !== false} />
+                  </div>
+                </div>
+              </Panel>
+            )}
+          </div>
 
           {/* Filters */}
-          <Panel index={2} icon="filter" title="Filters" className="xl:col-span-2"
-            subtitle={latestRound ? `Current round: ${latestRound.changeCycle === 'Installation' ? 'Installation' : `Filter change ${latestRound.changeCycleIndex}`} - ${latestRound.changedOn ? `changed ${fmt(latestRound.changedOn)}` : `saved ${fmt(latestRound.createdAt)}`}` :'No filter information has been recorded yet'}
+          <Panel index={4} icon="filter" title="Filters" className="xl:col-span-2"
+            subtitle={latestRound ? `Current round: ${latestRound.changeCycle === 'Installation' ? 'Installation' : `Filter change ${latestRound.changeCycleIndex}`} - ${latestRound.changedOn ? `changed ${fmt(latestRound.changedOn)}` : `saved ${fmt(latestRound.createdAt)}`}${forSystem}` : `No filter information has been recorded yet${forSystem}`}
             action={latestRound
-              ? <ActionLink href={`/dashboard/clients/${id}/edit-filter-info`} icon="pencil">Edit dates</ActionLink>
+              ? <ActionLink href={`/dashboard/clients/${id}/edit-filter-info?system=${selected?.sid ?? ''}`} icon="pencil">Edit dates</ActionLink>
               : <ActionLink href="/dashboard/forms" icon="plus">Add filter info</ActionLink>}>
             {latestRound ? (
               <>
@@ -204,21 +304,21 @@ async function Clients({params}) {
             ) : (
               <div className="flex flex-col items-center rounded-xl border border-dashed border-stroke px-6 py-10 text-center dark:border-strokedark">
                 <span className={`mb-3 flex h-11 w-11 items-center justify-center rounded-full ${TONES.warning.chip}`}><Icon name="clipboard" /></span>
-                <p className="text-sm">Record this client&apos;s filters in the Filter Info Form to start tracking replacements and reminders.</p>
+                <p className="text-sm">Record this system&apos;s filters in the Filter Info Form to start tracking replacements and reminders.</p>
               </div>
             )}
           </Panel>
         </div>
 
         {/* Reminders */}
-        <Panel index={3} icon="chat" title="Filter reminders"
-          subtitle="SMS about 30 days before each filter is due, and 3 days after it expires if not replaced. &quot;Sent&quot; means the SMS network accepted it.">
+        <Panel index={5} icon="chat" title="Filter reminders"
+          subtitle={`Sent to ${onsite?.name ? `${onsite.name} (${onsite.kind === 'other' ? 'onsite contact' : onsite.label.toLowerCase()})` : "the onsite contact"}: about 30 days before each filter is due, and 3 days after it expires if not replaced. "Sent" means the SMS network accepted it.${forSystem}`}>
           <ReminderTable rows={reminderRows} showClient={false} emptyText="No filter information yet." />
         </Panel>
 
         {/* Tests */}
-        <Panel index={4} icon="beaker" title="Water tests"
-          subtitle={latestTest ? `Latest results, recorded ${fmt(latestTest.createdAt)}` : 'No test results recorded yet'}
+        <Panel index={6} icon="beaker" title="Water tests"
+          subtitle={latestTest ? `Latest results, recorded ${fmt(latestTest.createdAt)}${forSystem}` : `No test results recorded yet${forSystem}`}
           action={<ActionLink href="/dashboard/forms" icon="plus">Add results</ActionLink>}>
           {latestTest ? (
             <div className="space-y-6">
@@ -277,16 +377,14 @@ async function Clients({params}) {
         </Panel>
 
         {/* Replacement history */}
-        <ChangeHistoryTab filterInfo={JSON.parse(JSON.stringify(filterInfo))} />
+        <ChangeHistoryTab key={selected?.sid} filterInfo={JSON.parse(JSON.stringify(rounds))} />
 
         {/* Account */}
-        <Panel index={6} icon="alert" tone="danger" title="Account"
-          subtitle="Deactivated clients stay on record but get no reminders. Deleting removes the client and all their filter, test and reminder records.">
+        <Panel index={8} icon="alert" tone="danger" title="Account"
+          subtitle="Deactivated clients stay on record but get no reminders for any of their systems. Deleting removes the client and all their systems, filter, test and reminder records.">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm">Status:</span>
-            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${client.isActive !== false ? TONES.good.chip : TONES.warning.chip}`}>
-              <span className="h-1.5 w-1.5 rounded-full bg-current" />{client.isActive !== false ? 'Active' : 'Inactive'}
-            </span>
+            <StatusChip active={client.isActive !== false} />
             <div className="ml-auto flex flex-wrap gap-2">
               <ButtonLink href={`/dashboard/clients/${id}/account-management/status?set=${client.isActive === false}&client=${nameParam}`} icon="power">
                 {client.isActive !== false ? 'Deactivate' : 'Reactivate'}
@@ -301,4 +399,4 @@ async function Clients({params}) {
   )
 }
 
-export default Clients
+export default ClientPage

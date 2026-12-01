@@ -42,10 +42,13 @@ function PastDueCatchUp({ onSent }) {
     const preview = useMemo(() => {
         const c = chosen[0];
         if (!c || !template) return "";
-        const [firstName] = c.clientName.split(" ");
+        // The SMS goes to the system's onsite contact, who may not be the client
+        const name = c.recipientName || c.clientName;
+        const [firstName] = name.split(" ");
         return renderTemplate(template, {
-            firstName, fullName: c.clientName,
-            filters: describeFilters(c.filters), // same wording the real SMS uses
+            firstName, fullName: name,
+            // same wording the real SMS uses (which names the system when the client has several)
+            filters: `${describeFilters(c.filters)}${c.systemLabel ? ` on the ${c.systemLabel}` : ""}`,
         });
     }, [chosen, template]);
 
@@ -114,7 +117,8 @@ function PastDueCatchUp({ onSent }) {
                                             <tr key={c.filterId} className="border-t border-stroke align-top dark:border-strokedark">
                                                 <td className="p-2"><input type="checkbox" checked={selected.has(c.filterId)} disabled={!c.phoneValid || sending} onChange={() => toggle(c.filterId)} /></td>
                                                 <td className="p-2 text-black dark:text-white">{c.clientName}
-                                                    <div className={`text-xs ${c.phoneValid ? "" : "text-rose-500"}`}>{c.phoneNumber}{c.phoneValid ? "" : " (invalid number - can't be texted)"}</div>
+                                                    {c.systemLabel && <div className="text-xs">{c.systemLabel}</div>}
+                                                    <div className={`text-xs ${c.phoneValid ? "" : "text-rose-500"}`}>{c.recipientName ? `SMS to ${c.recipientName} · ` : ""}{c.phoneNumber}{c.phoneValid ? "" : " (invalid number - can't be texted)"}</div>
                                                 </td>
                                                 <td className="p-2">{c.filters.map((f) => <div key={f.filterName}>{f.label} <span className="text-xs">(due {formatDate(f.dueDate)})</span></div>)}</td>
                                                 <td className="whitespace-nowrap p-2 text-rose-600">{c.mostDaysOverdue} day{c.mostDaysOverdue === 1 ? "" : "s"}</td>

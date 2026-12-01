@@ -6,6 +6,8 @@ import Client from "@/lib/db/models/Client";
 import bcryptjs from "bcryptjs";
 import { signIn,auth } from "@/auth";
 import Filter from "@/lib/db/models/Filter";
+import PurificationSystem from "@/lib/db/models/PurificationSystem";
+import { resolveClientSystem, systemRecordsQuery, labelOf, checkSystemInput } from "@/lib/purificationSystems/server";
 import System from "@/lib/db/models/System";
 import AdminActivity from "@/lib/db/models/AdminActivity";
 import Notification from "@/lib/db/models/Notification";
@@ -228,23 +230,19 @@ function serializeClient(client){
     };
 }
 
-// Trims and validates client form input. Phones are stored as 254XXXXXXXXX (the SMS gateway's format).
-function cleanClientInput({firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi}){
+// Trims and validates the client's own details (location and installation date belong to each
+// purification system). Phones are stored as 254XXXXXXXXX (the SMS gateway's format).
+function cleanClientInput({firstName,lastName,phoneNumber,contactName,contactCell}){
     const trim = (v) => String(v ?? "").trim().replace(/\s+/g, " ");
     const data = {
         firstName: trim(firstName),
         lastName: trim(lastName),
         phoneNumber: normalizeKenyanPhone(phoneNumber),
-        county: trim(county),
-        residence: trim(residence),
         contactName: trim(contactName),
         contactCell: trim(contactCell),
-        dateOfInstallation: doi ? new Date(doi) : null,
     };
     if(!data.firstName || !data.lastName) return {error:"First and last name are required."};
     if(!data.phoneNumber) return {error:"Enter a valid Kenyan mobile number for the client, e.g. 0712 345 678."};
-    if(!data.residence) return {error:"Residence is required."};
-    if(!data.dateOfInstallation || isNaN(data.dateOfInstallation)) return {error:"Date of installation is required."};
     if(data.contactCell){
         const cell = normalizeKenyanPhone(data.contactCell);
         if(!cell) return {error:"Enter a valid Kenyan mobile number for the contact person, or leave it blank."};
@@ -261,36 +259,53 @@ async function phoneTakenByAnotherClient(phoneNumber, exceptId){
     return Client.findOne(query).select("firstName lastName").lean();
 }
 
-export const createClientForm = async (firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi) => {
+/**
+ * Registers a client together with their first purification system.
+ * input: { firstName, lastName, phoneNumber, contactName, contactCell,
+ *          system: { systemTypeId, county, residence, dateOfInstallation, onsiteContact } }
+ */
+export const createClientWithSystem = async (input = {}) => {
     try {
         const user = (await auth())?.user;
         if(!user) return notSignedIn();
-        const {data, error} = cleanClientInput({firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi});
+        const {data, error} = cleanClientInput(input);
         if(error) return {status:422, error};
         await db.connect()
+        const checked = await checkSystemInput(input.system, {client:{secondaryName:data.contactName}});
+        if(checked.error) return {status:422, error:checked.error};
         const taken = await phoneTakenByAnotherClient(data.phoneNumber);
         if(taken) return {status:422, error:`${taken.firstName} ${taken.lastName} is already registered with this phone number.`};
+
+        const {county, residence, dateOfInstallation} = checked.fields;
         const client = new Client({
-            firstName:data.firstName,lastName:data.lastName,phoneNumber:data.phoneNumber,residence:data.residence,county:data.county || undefined,
+            firstName:data.firstName,lastName:data.lastName,phoneNumber:data.phoneNumber,
+            // Kept on the client too (from its first system) for older screens and exports
+            county, residence, dateOfInstallation,
             isActive:true,
             contactPerson:{
                 name:data.contactName,
                 phoneNumber:data.contactCell
             },
-            dateOfInstallation:data.dateOfInstallation,
         });
         await client.save();
-        const activity = new AdminActivity({
+        let system;
+        try {
+            system = await new PurificationSystem({clientId:client._id, ...checked.fields, isActive:true}).save();
+        } catch (systemError) {
+            // Never leave a client without their system
+            await Client.deleteOne({_id:client._id});
+            throw systemError;
+        }
+        await new AdminActivity({
             name:"CLIENT REGISTRATION",
             activity : {
                 admin: user.name,
                 adminId: user._id,
-                action: `Registered ${data.firstName} ${data.lastName}`
+                action: `Registered ${data.firstName} ${data.lastName} with a ${checked.type.name} purification system at ${residence}`
             },
             date:Date.now()
-        })
-        await activity.save();
-        return {status:201};
+        }).save();
+        return {status:201, clientId:String(client._id), systemId:String(system._id)};
     } catch (error) {
         return {status:500, error:error.message};
     }
@@ -369,7 +384,7 @@ const formatDay = (d) => d.toLocaleDateString("en-GB", {day:"numeric", month:"sh
  * A change dated before the client's latest round is saved as history only (all filters
  * "Replaced"), so older paperwork can be filled in later without touching current due dates.
  */
-export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods, adminComments}) => {
+export const saveFilterInfo = async ({clientId, systemId, changeCycle, changedOn, periods, adminComments}) => {
     try {
         const user = (await auth())?.user;
         if(!user) return notSignedIn();
@@ -377,6 +392,10 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
         await db.connect();
         const client = await Client.findById(clientId);
         if(!client) return {status:404, message:"Client not found."};
+        // Rounds belong to one purification system (the client's only one when no id is given)
+        const {system, systems, error:systemError} = await resolveClientSystem(clientId, systemId);
+        if(systemError) return {status:422, message:systemError};
+        const systemName = systems.length > 1 ? ` (${labelOf(system)})` : "";
 
         // Which filters change in this round, and for how long
         const changed = FILTER_CODES.filter((code) => periods?.[code] !== undefined && periods?.[code] !== "");
@@ -389,19 +408,19 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
         const isInstallation = changeCycle === "Installation";
         if(isInstallation && changed.length !== FILTER_CODES.length) return {status:422, message:"The installation round needs all four filters."};
 
-        // The client's rounds in date order (see filterRounds.js); "latest" is by change date
-        const rounds = sortRounds(await Filter.find({clientId}));
+        // The system's rounds in date order (see filterRounds.js); "latest" is by change date
+        const rounds = sortRounds(await Filter.find(systemRecordsQuery(system, systems)));
         const latest = rounds[rounds.length - 1];
         if(isInstallation && rounds.some((r) => r.changeCycle === "Installation")) {
-            return {status:422, message:"This client already has an installation round. Choose a filter change instead."};
+            return {status:422, message:"This purification system already has an installation round. Choose a filter change instead."};
         }
-        if(!isInstallation && !rounds.length) return {status:422, message:"This client has no filter records yet. The first round must be Installation."};
+        if(!isInstallation && !rounds.length) return {status:422, message:"This purification system has no filter records yet. The first round must be Installation."};
 
         // The day the filters were changed: not in the future and not before the installation
-        const day = changedOn ? toDateOnly(changedOn) : isInstallation ? kenyanDay(client.dateOfInstallation) : null;
+        const day = changedOn ? toDateOnly(changedOn) : isInstallation ? kenyanDay(system.dateOfInstallation) : null;
         if(!day) return {status:422, message:"Choose the date the filters were changed."};
         if(day.getTime() > Date.now() + DAY_MS) return {status:422, message:"The change date can't be in the future."};
-        const installed = kenyanDay(client.dateOfInstallation);
+        const installed = kenyanDay(system.dateOfInstallation);
         if(installed && day < installed) return {status:422, message:`The change date can't be before the installation date (${formatDay(installed)}).`};
 
         // A round dated before the latest one is history being filled in (older paperwork found later):
@@ -427,6 +446,7 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
 
         const filterInfo = new Filter({
             clientId,
+            systemId: system._id,
             changedOn: day,
             u3_ChangeDate: due.u3,
             ro_ChangeDate: due.ro,
@@ -496,7 +516,7 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
             activity: {
                 admin: user.name,
                 adminId: user._id,
-                action: `Registered filters for ${client.firstName} ${client.lastName} (${label}, changed ${formatDay(day)}${historical ? ", added to history" : ""})`
+                action: `Registered filters for ${client.firstName} ${client.lastName}${systemName} (${label}, changed ${formatDay(day)}${historical ? ", added to history" : ""})`
             },
             date: Date.now()
         }).save();
@@ -506,22 +526,26 @@ export const saveFilterInfo = async ({clientId, changeCycle, changedOn, periods,
             historical,
             updatedDue,
             message: historical
-                ? `Saved to ${client.firstName} ${client.lastName}'s history as ${label}. ${updatedDue.length ? `Updated: ${updatedDue.join("; ")}.` : "Current due dates are unchanged."}`
-                : `Filter information for ${client.firstName} ${client.lastName} saved`,
+                ? `Saved to ${client.firstName} ${client.lastName}'s history${systemName} as ${label}. ${updatedDue.length ? `Updated: ${updatedDue.join("; ")}.` : "Current due dates are unchanged."}`
+                : `Filter information for ${client.firstName} ${client.lastName}${systemName} saved`,
         };
     } catch (error) {
         return {status:500, message:error.message};
     }
 }
-export const getFilterData = async (id) => {
+// A purification system's rounds (the client's only system when systemId is not given)
+export const getFilterData = async (id, systemId) => {
     try {
         const user = (await auth())?.user;
         if(!user){
             return {message:"This operation is only possible if you are logged in as an admin",status:403};
         }
+        if(!isValidObjectId(id)) return {status:404, message:"Client not found.", data:[]};
         await db.connect();
+        const {system, systems, error} = await resolveClientSystem(id, systemId);
+        if(error) return {status:422, message:error, data:[]};
         // Oldest first by change date: callers treat the last entry as the latest change round
-        const filterData = sortRounds(await Filter.find({clientId:id}));
+        const filterData = sortRounds(await Filter.find(systemRecordsQuery(system, systems)));
         const serialized = [];
         filterData.forEach(filter => {
             const serializedFilter = {
@@ -549,17 +573,22 @@ export const getFilterData = async (id) => {
     }
 }
 
-export const saveTestInfo = async (florideTest, otherTests,clientID,) => {
-    console.log(florideTest,otherTests,clientID);   
+export const saveTestInfo = async (florideTest, otherTests, clientID, systemId) => {
     try {
         const user = (await auth())?.user;
         if(!user){
             return {message:"This operation is only possible if you are logged in as an admin",status:403};
         }
+        if(!isValidObjectId(clientID)) return {status:404, message:"Client not found."};
         await db.connect();
         const client = await Client.findById(clientID);
+        if(!client) return {status:404, message:"Client not found."};
+        // The water of one purification system is tested
+        const {system, systems, error} = await resolveClientSystem(clientID, systemId);
+        if(error) return {status:422, message:error};
         const testInfo =  new Test({
             clientId : clientID,
+            systemId : system._id,
             testResults:
                 {
                     florideTest,
@@ -572,39 +601,41 @@ export const saveTestInfo = async (florideTest, otherTests,clientID,) => {
             activity : {
                 admin: user.name,
                 adminId: user._id,
-                action: `Saved Test results for ${client.firstName} ${client.lastName}`
+                action: `Saved Test results for ${client.firstName} ${client.lastName}${systems.length > 1 ? ` (${labelOf(system)})` : ""}`
             },
             date:Date.now()
         })
         await activity.save();
-        return {status:201,message:`Test results for ${client.firstName} ${client.lastName} saved succesfully`}
+        return {status:201,message:`Test results for ${client.firstName} ${client.lastName}${systems.length > 1 ? ` (${labelOf(system)})` : ""} saved successfully`}
         
     } catch (error) {
         return {status:500, message:error.message}
     }
 }
 
-export const editClientData = async({clientId,firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi})=> {
+// The client's own details. Location and installation date are edited on each purification system.
+export const editClientData = async({clientId,firstName,lastName,phoneNumber,contactName,contactCell})=> {
     try {
         const user = (await auth())?.user;
         if(!user) return notSignedIn();
         if(!isValidObjectId(clientId)) return {status:404, error:"Client not found."};
-        const {data, error} = cleanClientInput({firstName,lastName,phoneNumber,county,residence,contactName,contactCell,doi});
+        const {data, error} = cleanClientInput({firstName,lastName,phoneNumber,contactName,contactCell});
         if(error) return {status:422, error};
         await db.connect();
         const client = await Client.findById(clientId);
         if(!client) return {status:404, error:"Client not found. The account may have been deleted."};
         const taken = await phoneTakenByAnotherClient(data.phoneNumber, client._id);
         if(taken) return {status:422, error:`${taken.firstName} ${taken.lastName} is already registered with this phone number.`};
+        // A secondary contact that is some system's onsite contact can't be removed
+        if(!data.contactName && await PurificationSystem.exists({clientId:client._id, "onsiteContact.kind":"secondary"})){
+            return {status:422, error:"The secondary contact is the onsite contact of one of this client's purification systems. Choose another onsite contact there first."};
+        }
         await Client.updateOne({_id:client._id},{
             firstName:data.firstName,
             lastName:data.lastName,
             phoneNumber:data.phoneNumber,
-            county:data.county || client.county,
-            residence:data.residence,
             "contactPerson.name":data.contactName,
             "contactPerson.phoneNumber":data.contactCell,
-            dateOfInstallation:data.dateOfInstallation
         })
         const activity = new AdminActivity({
             name:"CLIENT INFO UPDATE",
@@ -963,6 +994,7 @@ export const deleteClient = async(clientId,clientName)=> {
             Notification.deleteMany({clientId}),
             Filter.deleteMany({clientId}),
             Test.deleteMany({clientId}),
+            PurificationSystem.deleteMany({clientId}),
         ]);
         await Client.findByIdAndDelete(clientId);
         const activity = new AdminActivity({

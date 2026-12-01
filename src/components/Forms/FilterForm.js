@@ -1,19 +1,25 @@
 import React from 'react'
 import {useState,useEffect} from 'react';
 import { getClients, saveFilterInfo, getFilterData } from '@/actions/server';
+import { getClientSystems } from '@/actions/purificationSystems';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
+import SystemPicker from '../PurificationSystems/SystemPicker';
 import FilterRoundFields, { FILTERS, DEFAULT_PERIODS, todayISO, toISODay } from '../FormElements/FilterElements/FilterRoundFields';
 
-// Form 2: records one replacement round (the installation, or a later filter change) for a client.
-// The admin picks the filters, the round, the day they were actually changed and each filter's
-// replacement period; the server works out the due dates from the change date.
+// Form 2: records one replacement round (the installation, or a later filter change) for one of a
+// client's purification systems. The admin picks the client and system, the filters, the round, the
+// day they were actually changed and each filter's replacement period; the server works out the due
+// dates from the change date.
 function FilterForm() {
     const [filterFormOpen,setFilterFormOpen] = useState(false);
     const [selectedClient,setSelectedClient] = useState("");
     const [clientsLoading,setClientsLoading] = useState(false);
     const [clients,setClients] = useState([]);
-    const [rounds,setRounds] = useState([]);           // the selected client's saved rounds, oldest first
+    const [systems,setSystems] = useState([]);         // the selected client's purification systems
+    const [systemsLoading,setSystemsLoading] = useState(false);
+    const [systemId,setSystemId] = useState("");
+    const [rounds,setRounds] = useState([]);           // the selected system's saved rounds, oldest first
     const [roundsLoading,setRoundsLoading] = useState(false);
     const [filters,setFilters] = useState([]);         // filter codes ticked for this round
     const [selectionComplete,setSelectionComplete] = useState(false);
@@ -42,19 +48,41 @@ function FilterForm() {
         return () => { cancelled = true; };
     },[filterFormOpen]);
 
-    // The selected client's previous rounds
+    // The selected client's purification systems; one active system is picked straight away
     useEffect(()=>{
-        if(!selectedClient?._id){ setRounds([]); return; }
+        setSystemId("");
+        if(!selectedClient?._id){ setSystems([]); return; }
+        let cancelled = false;
+        (async () => {
+            setSystemsLoading(true);
+            const res = await getClientSystems(selectedClient._id);
+            if(cancelled) return;
+            const list = res.systems || [];
+            setSystems(list);
+            if(res.status !== 200) toast.error(res.error || "Could not load this client's purification systems");
+            const active = list.filter((s) => s.isActive);
+            if(list.length === 1) setSystemId(list[0]._id);
+            else if(active.length === 1) setSystemId(active[0]._id);
+            setSystemsLoading(false);
+        })();
+        return () => { cancelled = true; };
+    },[selectedClient?._id]);
+
+    // The selected system's previous rounds
+    useEffect(()=>{
+        if(!selectedClient?._id || !systemId){ setRounds([]); return; }
         let cancelled = false;
         (async () => {
             setRoundsLoading(true);
-            const res = await getFilterData(selectedClient._id);
+            const res = await getFilterData(selectedClient._id, systemId);
             if(cancelled) return;
             setRounds(Array.isArray(res?.data) ? res.data : []);
             setRoundsLoading(false);
         })();
         return () => { cancelled = true; };
-    },[selectedClient?._id]);
+    },[selectedClient?._id, systemId]);
+
+    const selectedSystem = systems.find((s) => s._id === systemId);
 
     // getFilterData returns the rounds oldest first by change date
     const latestRound = rounds[rounds.length - 1];
@@ -78,7 +106,7 @@ function FilterForm() {
         const codes = value === "Installation" ? FILTERS.map((f) => f.code) : filters;
         if(value === "Installation") setFilters(codes);
         setPeriods(Object.fromEntries(codes.map((code) => [code, DEFAULT_PERIODS[code]])));
-        setChangedOn(value === "Installation" ? toISODay(selectedClient?.dateOfInstallation) || todayISO() : todayISO());
+        setChangedOn(value === "Installation" ? toISODay(selectedSystem?.dateOfInstallation) || todayISO() : todayISO());
     };
 
     const finishSelection = () => {
@@ -91,6 +119,7 @@ function FilterForm() {
         e.preventDefault();
         if(saving) return;
         if(!selectedClient?._id){ toast.error("Please select a client"); return; }
+        if(!systemId){ toast.error("Choose the purification system"); return; }
         if(!changeCycle){ toast.error("Select the change round"); return; }
         if(!changedOn){ toast.error("Choose the date the filters were changed"); return; }
         const missing = filters.filter((code) => !periods[code]);
@@ -100,6 +129,7 @@ function FilterForm() {
         try {
             const res = await saveFilterInfo({
                 clientId: selectedClient._id,
+                systemId,
                 changeCycle,
                 changedOn,
                 periods: Object.fromEntries(filters.map((code) => [code, Number(periods[code])])),
@@ -109,6 +139,7 @@ function FilterForm() {
                 toast.success(res.message || "Filter info saved");
                 resetRound();
                 setSelectedClient("");
+                setSystemId("");
                 setFilterFormOpen(false);
             } else {
                 toast.error(res?.message || res?.error || "Could not save the filter info");
@@ -145,11 +176,15 @@ function FilterForm() {
                                 setSelectedClient(client);
                             }}
                         />
+                        {selectedClient && (
+                            <SystemPicker systems={systems} loading={systemsLoading} value={systemId} clientId={selectedClient._id}
+                                onChange={(id) => { if(id !== systemId){ resetRound(); setSystemId(id); } }} />
+                        )}
                 </div>
 
-                { selectedClient && !selectionComplete &&
+                { selectedClient && selectedSystem && !selectionComplete &&
                 <div className="p-6.5 pt-0">
-                    <p>Which filters of {selectedClient?.firstName} {selectedClient.lastName} were installed / replaced?</p>
+                    <p>Which filters of {selectedClient?.firstName} {selectedClient.lastName}{systems.length > 1 ? `'s ${selectedSystem.label}` : ""} were installed / replaced?</p>
                     {roundsLoading
                         ? <p className="mt-2 text-sm text-body">Loading previous rounds...</p>
                         : <p className="mt-2 text-sm text-body">{latestRound
@@ -171,9 +206,9 @@ function FilterForm() {
                 </div>
                 }
 
-                {selectionComplete && filters.length > 0 &&
+                {selectionComplete && filters.length > 0 && selectedSystem &&
                 <FilterRoundFields
-                    client={selectedClient}
+                    client={selectedSystem /* its installation date is the earliest change date */}
                     filters={filters}
                     rounds={rounds}
                     latestRound={latestRound}

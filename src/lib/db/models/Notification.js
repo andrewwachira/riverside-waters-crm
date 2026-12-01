@@ -4,6 +4,7 @@ const notificationSchema = new mongoose.Schema(
     {
         clientId: {type: mongoose.Schema.Types.ObjectId, ref: "Client", required: true},
         filterId: {type: mongoose.Schema.Types.ObjectId, ref: "Filter", required: true},
+        systemId: {type: mongoose.Schema.Types.ObjectId, ref: "PurificationSystem"},
         type: {type: String, enum: ["SMS", "Email"], required: true},
         channel: {type: String, required: true}, // Phone number or email address
         message: {type: String, required: true},
@@ -16,6 +17,9 @@ const notificationSchema = new mongoose.Schema(
             required: true
         },
         filtersIncluded: [{
+            // The purification system the filter belongs to (one SMS can cover several of a
+            // client's systems). Missing on reminders sent before systems existed.
+            systemId: {type: mongoose.Schema.Types.ObjectId, ref: "PurificationSystem"},
             filterName: {type: String, required: true}, // u3, ro, pc, rc
             dueDate: {type: Date, required: true},
             friendlyName: {type: String, required: true} // Human-readable name

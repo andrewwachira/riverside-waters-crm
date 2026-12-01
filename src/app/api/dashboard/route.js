@@ -51,10 +51,11 @@ export async function GET(){
         const clientsWithoutFilters = await Client.countDocuments({ _id: { $nin: clientIdsWithFilters } });
 
         const clients = await Client.find({ _id: { $in: records.map((r) => r.clientId) } })
-            .select("firstName lastName phoneNumber isActive").lean();
+            .select("firstName lastName phoneNumber contactPerson isActive").lean();
         const clientsById = new Map(clients.map((c) => [String(c._id), c]));
-        // Inactive clients aren't followed up, so they're left out of the to-do lists
-        const rows = (await buildReminderRows(records, clientsById, { now })).filter((r) => r.clientActive && r.status !== "Replaced");
+        // Inactive clients and inactive purification systems aren't followed up, so they're left out of the to-do lists
+        const rows = (await buildReminderRows(records, clientsById, { now }))
+            .filter((r) => r.clientActive && r.systemActive && r.status !== "Replaced");
 
         const overdue = rows.filter((r) => r.status === "Past due")
             .sort((a, b) => b.daysUntil - a.daysUntil); // most recently expired first: the most actionable
