@@ -118,13 +118,19 @@ const escapeHtml = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&"
 // Same reply whether or not the email has an account, so this can't be used to discover admin emails
 const RESET_LINK_REPLY = "If an admin account uses that email, a password reset link has been sent to it. The link expires in 30 minutes.";
 
+// The site's own address for links in emails. Vercel doesn't need AUTH_URL for sign-in, so it may not
+// be set there; Vercel then provides the production domain. Never taken from the request: a forged
+// Host header would put someone else's address in the reset email.
+const siteUrl = () => process.env.AUTH_URL || process.env.NEXTAUTH_URL
+    || (process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+
 export const sendResetLink = async (email) => {
     try{
         const cleanEmail = String(email ?? "").trim().toLowerCase();
         if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)){
             return {status:422, message:"Please enter a valid email address."};
         }
-        const baseUrl = process.env.AUTH_URL || process.env.NEXTAUTH_URL;
+        const baseUrl = siteUrl();
         if(!baseUrl){
             throw new Error("AUTH_URL / NEXTAUTH_URL is not set, so the reset link can't be built");
         }
