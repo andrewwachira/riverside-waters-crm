@@ -12,7 +12,6 @@ const PUBLIC_API = [
   "/api/cron",                     // Vercel cron, checks CRON_SECRET itself
   "/api/queue-processor",          // Vercel cron, checks CRON_SECRET itself
   "/api/uploadthing",              // UploadThing callbacks come from their servers; uploads check the session in core.js
-  "/api/system/getLoginDefaults",  // read by the sign-up page before anyone is signed in
 ];
 
 // Pages a signed-in admin has no reason to see
