@@ -8,7 +8,7 @@ import PurificationSystem from '@/lib/db/models/PurificationSystem';
 // Needed for .populate('clientId') below: the cron's fresh instance may not have loaded it yet
 import '@/lib/db/models/Client';
 import { sendAndLog } from '@/lib/utils/messaging';
-import { sendFilterReminder } from '@/lib/queue/reminders';
+import { sendFilterReminder, sendAdminDigest } from '@/lib/queue/reminders';
 
 // Tasks stuck in "Processing" longer than this are assumed to be from a run that timed out
 const STALE_PROCESSING_MS = 10 * 60 * 1000; // 10 minutes
@@ -30,6 +30,7 @@ export function withinSendingHours(now = new Date()) {
 export async function processQueue({ budgetMs }) {
     const startTime = Date.now();
     let processedCount = 0;
+    const adminNotes = []; // reminders sent in this run, emailed to the office together at the end
 
     // Put tasks abandoned by a timed-out run back in the queue
     const recovered = await ProcessingQueue.updateMany(
@@ -89,10 +90,10 @@ export async function processQueue({ budgetMs }) {
                     await processStatusUpdate(task);
                     break;
                 case 'NotificationCheck': // due-soon reminder (~30 days before)
-                    await processReminderTask(task, 'dueSoon');
+                    await processReminderTask(task, 'dueSoon', adminNotes);
                     break;
                 case 'PastDueCheck': // past-due reminder (3 days after)
-                    await processReminderTask(task, 'pastDue');
+                    await processReminderTask(task, 'pastDue', adminNotes);
                     break;
                 case 'NotificationRetry':
                     await processNotificationRetry(task);
@@ -117,10 +118,14 @@ export async function processQueue({ budgetMs }) {
         }
     }
     
+    const adminEmailed = await sendAdminDigest(adminNotes);
+
     const stillPending = await ProcessingQueue.countDocuments({ status: 'Pending' });
     return {
         processed: processedCount,
         stillPending,
+        remindersSent: adminNotes.length,
+        adminEmailed,
         smsAllowedNow: smsAllowed,
         executionTime: `${Date.now() - startTime}ms`
     };
@@ -180,7 +185,7 @@ async function processStatusUpdate(task) {
  * Due-soon (NotificationCheck) and past-due (PastDueCheck) reminders for one filter record.
  * The rules (who qualifies, never twice for the same due date) live in reminders.js.
  */
-async function processReminderTask(task, kind) {
+async function processReminderTask(task, kind, adminNotes) {
     const filter = await Filter.findById(task.filterId).populate('clientId');
     if (!filter) {
         throw new Error(`Filter not found: ${task.filterId}`);
@@ -189,6 +194,7 @@ async function processReminderTask(task, kind) {
     if (result.failed) {
         throw new Error(`Failed to send SMS: ${result.error}`);
     }
+    if (result.adminNote) adminNotes.push(result.adminNote);
     return result;
 }
 

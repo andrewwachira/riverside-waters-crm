@@ -27,6 +27,7 @@ import { REMINDER_TEMPLATE_KEY, PAST_DUE_TEMPLATE_KEY } from '@/lib/utils/messag
 
 export const FILTER_TYPES = ['u3', 'ro', 'pc', 'rc'];
 const DAY_MS = 24 * 60 * 60 * 1000;
+const ADMIN_DIGEST_TIMEOUT_MS = 5000;
 
 // Due-soon reminders go out when the due date is within ±2 days of one month ahead
 export const DUE_SOON_WINDOW_DAYS = 2;
@@ -160,8 +161,9 @@ async function latestRoundOfSystem(system, systems) {
  * Only the latest round of an active system counts. The text goes to the system's onsite contact
  * and also covers the client's other active systems with the same onsite contact that need the same
  * reminder today, so that person gets one text, not one per system.
- * Never sends twice for the same system, filter and due date. Returns
- *   { sent: true, notificationId } | { skipped: true, reason } | { failed: true, error, notificationId }
+ * Never sends twice for the same system, filter and due date. The office's copy is not emailed here:
+ * the caller collects each adminNote and sends them together with sendAdminDigest. Returns
+ *   { sent: true, notificationId, adminNote } | { skipped: true, reason } | { failed: true, error, notificationId }
  */
 export async function sendFilterReminder({ filter, kind, catchUp = false, sentBy }) {
     const K = REMINDER_KINDS[kind];
@@ -243,17 +245,48 @@ export async function sendFilterReminder({ filter, kind, catchUp = false, sentBy
         return { failed: true, error: logged.error, notificationId: notification._id };
     }
 
-    // Admin copy by email: best-effort, never retried (retrying would re-text the client)
+    return {
+        sent: true,
+        notificationId: notification._id,
+        adminNote: {
+            kind,
+            clientName: clientVars(client).fullName,
+            sentTo: recipient.kind === 'primary' ? 'the client' : `${recipient.name} (onsite contact)`,
+            filters: filtersText,
+        },
+    };
+}
+
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/**
+ * One email to the office listing the reminders a run sent. Called after the texts, and capped at
+ * ADMIN_DIGEST_TIMEOUT_MS: an email per text used to wait out the mail server's 10s timeout each
+ * time, which left most texts unsent. Best-effort: never throws. Returns true if it was sent.
+ */
+export async function sendAdminDigest(notes) {
+    if (!notes.length) return false;
+    const section = (kind, title) => {
+        const list = notes.filter((n) => n.kind === kind);
+        if (!list.length) return '';
+        return `<h3>${title} (${list.length})</h3><p>${list.map((n) =>
+            `<b>${escapeHtml(n.clientName)}</b>: ${escapeHtml(n.filters)}. SMS sent to ${escapeHtml(n.sentTo)}.`).join('<br>')}</p>`;
+    };
+    let timer;
     try {
-        const clientName = clientVars(client).fullName;
-        const sentTo = recipient.kind === 'primary' ? 'The client' : `${recipient.name} (onsite contact)`;
-        const verb = kind === 'pastDue' ? 'have passed their replacement date' : 'will need replacement in about one month';
-        await sendEmail(ADMIN_EMAIL, `${K.label}: ${clientName}`,
-            `Dear Admin, the following filters belonging to ${clientName} ${verb}: ${filtersText}. ${sentTo} has been sent an SMS.`);
+        const email = sendEmail(ADMIN_EMAIL, `Filter reminders sent: ${notes.length}`,
+            `<p>Dear Admin, these filter reminders were sent by SMS:</p>${section('pastDue', 'Past their replacement date')}${section('dueSoon', 'Due in about a month')}`);
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('the mail server took too long')), ADMIN_DIGEST_TIMEOUT_MS);
+        });
+        await Promise.race([email, timeout]);
+        return true;
     } catch (error) {
-        console.error(`Failed to send admin email for filter ${filter._id}:`, error.message);
+        console.error(`Failed to email the reminder summary to the admin (${notes.length} texts were sent):`, error.message);
+        return false;
+    } finally {
+        clearTimeout(timer);
     }
-    return { sent: true, notificationId: notification._id };
 }
 
 // ---------- reminder history (tables) ----------

@@ -13,7 +13,7 @@ export const maxDuration = 60;
 // request timeout: a run that outlives the caller's timeout is reported as failed there,
 // and cron-job.org disables jobs that keep failing. Unfinished tasks wait for the next run.
 // Override with QUEUE_MAX_RUN_MS if the caller allows longer.
-const MAX_EXECUTION_TIME = Number(process.env.QUEUE_MAX_RUN_MS) || 15000; // + at most one 12s SMS call = under 30s
+const MAX_EXECUTION_TIME = Number(process.env.QUEUE_MAX_RUN_MS) || 12000; // + at most one 12s SMS call and the 5s summary email = under 30s
 
 export async function GET(req) {
     // Only Vercel cron (or someone holding CRON_SECRET) may trigger processing

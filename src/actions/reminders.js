@@ -9,7 +9,7 @@ import Client from "@/lib/db/models/Client";
 import Filter from "@/lib/db/models/Filter";
 import AdminActivity from "@/lib/db/models/AdminActivity";
 import { normalizeKenyanPhone } from "@/lib/utils/phone";
-import { latestFilterRecords, buildReminderRows, eligibleTypes, sendFilterReminder, startOfDay, FILTER_TYPES, systemsByClient, withoutInactiveSystems } from "@/lib/queue/reminders";
+import { latestFilterRecords, buildReminderRows, eligibleTypes, sendFilterReminder, sendAdminDigest, startOfDay, FILTER_TYPES, systemsByClient, withoutInactiveSystems } from "@/lib/queue/reminders";
 
 const NOT_SIGNED_IN = { status: 401, error: "This operation is only possible if you are logged in as an admin" };
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -140,12 +140,15 @@ export const sendPastDueCatchUp = async ({ filterIds }) => {
 
         await db.connect();
         const results = [];
+        const adminNotes = [];
         for (const id of ids) {
             const filter = await Filter.findById(id).populate("clientId");
             if (!filter) { results.push({ filterId: id, skipped: true, reason: "Filter record not found" }); continue; }
-            const r = await sendFilterReminder({ filter, kind: "pastDue", catchUp: true, sentBy: { adminId: admin._id, name: admin.name } });
+            const { adminNote, ...r } = await sendFilterReminder({ filter, kind: "pastDue", catchUp: true, sentBy: { adminId: admin._id, name: admin.name } });
+            if (adminNote) adminNotes.push(adminNote);
             results.push({ filterId: id, ...r, notificationId: r.notificationId ? String(r.notificationId) : undefined });
         }
+        await sendAdminDigest(adminNotes);
         const sent = results.filter((r) => r.sent).length;
         if (sent) {
             await new AdminActivity({

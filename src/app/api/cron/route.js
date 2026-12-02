@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 // Vercel allows a function up to 60s on every plan; queueing takes a few seconds,
 // the rest is used to process the queue in the same run.
 export const maxDuration = 60;
-const RUN_BUDGET_MS = 50000; // leaves ~10s for the last task and the response
+const RUN_BUDGET_MS = 42000; // leaves time for a last SMS (12s at most) and the summary email (5s at most)
 
 /**
  * Main handler for the daily Vercel cron job (08:00 in Kenya):
