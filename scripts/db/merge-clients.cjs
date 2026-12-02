@@ -76,7 +76,7 @@ async function merge(target, keepId, dupId, { apply = false, live = false, lastN
             if (!s.onsiteContact || s.onsiteContact.kind === "primary") set.onsiteContact = onsite;
             await db.collection("purificationsystems").updateOne({ _id: s._id }, { $set: set });
         }
-        for (const c of ["filters", "tests", "notifications", "messagelogs"]) await db.collection(c).updateMany(q, { $set: { clientId: keep._id } });
+        for (const c of ["filters", "tests", "notifications", "messagelogs", "visits"]) await db.collection(c).updateMany(q, { $set: { clientId: keep._id } });
         const clientSet = { updatedAt: now };
         if (firstName) clientSet.firstName = firstName;
         if (lastName) clientSet.lastName = lastName;
@@ -92,7 +92,7 @@ async function merge(target, keepId, dupId, { apply = false, live = false, lastN
         report.after = {
             systemsOfKeptClient: await db.collection("purificationsystems").countDocuments({ clientId: keep._id }),
             duplicateStillExists: !!(await db.collection("clients").findOne({ _id: dup._id })),
-            leftOnDuplicate: Object.fromEntries(await Promise.all(["purificationsystems", "filters", "tests", "notifications", "messagelogs"].map(async (c) => [c, await db.collection(c).countDocuments(q)]))),
+            leftOnDuplicate: Object.fromEntries(await Promise.all(["purificationsystems", "filters", "tests", "notifications", "messagelogs", "visits"].map(async (c) => [c, await db.collection(c).countDocuments(q)]))),
         };
     }
     await mongoose.disconnect();

@@ -9,7 +9,7 @@ const input = "w-full rounded border border-stroke bg-transparent px-4 py-2.5 te
 const btn = "rounded px-4 py-2 text-sm font-medium hover:bg-opacity-90 disabled:opacity-60";
 
 // Sample values for previews
-const SAMPLE = { firstName: "Jane", lastName: "Wanjiru", fullName: "Jane Wanjiru", filters: "Ultra 3 and Post Carbon filters (due 12 Jan 2027)" };
+const SAMPLE = { firstName: "Jane", lastName: "Wanjiru", fullName: "Jane Wanjiru", filters: "Ultra 3 and Post Carbon filters (due 12 Jan 2027)", visitDate: "Thu 14 Jan", visitTime: "2:30 PM" };
 
 function Counter({ text }) {
     const preview = renderTemplate(text, SAMPLE);
@@ -17,20 +17,20 @@ function Counter({ text }) {
     return <span className="text-xs">{[...preview].length} characters with sample values - {parts} SMS {parts === 1 ? "part" : "parts"}</span>;
 }
 
-// One automatic template (due-soon or past-due reminder): edit, preview, save, restore default
+// One system template (a reminder or the visit text): edit, preview, save, restore default
 function SystemTemplateCard({ template, saving, onSave }) {
     const [body, setBody] = useState(template.body);
     useEffect(() => { setBody(template.body); }, [template.body]);
     return (
         <div className={card}>
             <h3 className="text-lg font-semibold text-black dark:text-white">{template.name}</h3>
-            <p className="mb-3 text-sm">{template.description} Must include <code>{"{filters}"}</code>.
+            <p className="mb-3 text-sm">{template.description} Must include {template.required.map((t, i) => <span key={t}>{i > 0 && " and "}<code>{t}</code></span>)}.
                 {template.updatedBy && <> Last changed by {template.updatedBy}{template.updatedAt ? ` on ${new Date(template.updatedAt).toLocaleDateString("en-GB")}` : ""}.</>}
             </p>
             <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} maxLength={MAX_MESSAGE_LENGTH} className={input} />
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                 <span>Placeholders:</span>
-                {PLACEHOLDERS.map((p) => <code key={p.token} title={p.description} className="rounded border border-stroke px-1.5 py-0.5 dark:border-strokedark">{p.token}</code>)}
+                {PLACEHOLDERS.filter((p) => !p.systemOnly || template.required.includes(p.token)).map((p) => <code key={p.token} title={p.description} className="rounded border border-stroke px-1.5 py-0.5 dark:border-strokedark">{p.token}</code>)}
                 <span className="ml-auto"><Counter text={body} /></span>
             </div>
             <div className="mt-3 rounded border border-stroke bg-gray-2 p-3 text-sm dark:border-strokedark dark:bg-meta-4">

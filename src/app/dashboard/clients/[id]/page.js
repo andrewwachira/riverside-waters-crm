@@ -13,6 +13,10 @@ import { buildReminderRows } from '@/lib/queue/reminders';
 import { sortRounds, latestRoundOf } from '@/lib/utils/filterRounds';
 import { resolveOnsiteContact, systemLabel } from '@/lib/utils/purificationSystems';
 import ReminderTable from '@/components/Reminders/ReminderTable';
+import { findVisits } from '@/lib/visits/server';
+import { formatTime } from '@/lib/utils/visits';
+import { formatKey } from '@/lib/utils/schedule';
+import { VisitStatus } from '@/components/Scheduler/VisitCard';
 import SystemStatusButton from '@/components/PurificationSystems/SystemStatusButton';
 import { Icon, Panel, ButtonLink, ActionLink, TONES, fadeUp, initials } from '@/components/ui';
 const ChangeHistoryTab = dynamic(() => import('@/components/ChangeHistoryTab'), {
@@ -96,14 +100,15 @@ function StatusChip({ active, children }) {
 async function ClientPage({ params, searchParams }) {
   // A malformed id would make findById throw (500 page) instead of showing "Client not found"
   const validId = mongoose.Types.ObjectId.isValid(params.id);
-  let client = null, systems = [], allRounds = [], allTests = [];
+  let client = null, systems = [], allRounds = [], allTests = [], visits = [];
   if (validId) {
     await db.connect();
-    [client, systems, allRounds, allTests] = await Promise.all([
+    [client, systems, allRounds, allTests, visits] = await Promise.all([
       Client.findById(params.id),
       PurificationSystem.find({ clientId: params.id }).populate('systemTypeId', 'name').lean(),
       Filter.find({ clientId: params.id }),
       Test.find({ clientId: params.id }).sort({ createdAt: 1 }),
+      findVisits({ clientId: params.id }, { newestFirst: true, limit: 10 }),
     ]);
   }
   if (!client) {
@@ -190,6 +195,7 @@ async function ClientPage({ params, searchParams }) {
             </div>
             <div className="flex flex-wrap gap-2">
               <ButtonLink href={`/dashboard/clients/${id}/edit-client-info`} icon="pencil" variant="primary">Edit details</ButtonLink>
+              <ButtonLink href={`/dashboard/scheduler?client=${id}${selected ? `&system=${selected.sid}` : ''}`} icon="calendar">Book visit</ButtonLink>
               <ButtonLink href="/dashboard/sms/rsw" icon="send">Send SMS</ButtonLink>
             </div>
           </div>
@@ -315,6 +321,24 @@ async function ClientPage({ params, searchParams }) {
           subtitle={`Sent to ${onsite?.name ? `${onsite.name} (${onsite.kind === 'other' ? 'onsite contact' : onsite.label.toLowerCase()})` : "the onsite contact"}: about 30 days before each filter is due, and 3 days after it expires if not replaced. "Sent" means the SMS network accepted it.${forSystem}`}>
           <ReminderTable rows={reminderRows} showClient={false} emptyText="No filter information yet." />
         </Panel>
+
+        {/* Site visits */}
+        {visits.length > 0 && (
+          <Panel index={6} icon="calendar" title="Site visits" subtitle="The latest 10, newest first">
+            <ul className="divide-y divide-stroke rounded-xl border border-stroke text-sm dark:divide-strokedark dark:border-strokedark">
+              {visits.map((v) => (
+                <li key={v._id} className="flex items-start gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-black dark:text-white">{formatKey(v.day, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} at {formatTime(v.time)}</p>
+                    <p className="break-words">{[v.purpose, many && v.place, v.team.map((t) => t.name).join(', ')].filter(Boolean).join(' · ')}</p>
+                    {v.notes && <p className="mt-1 break-words">{v.notes}</p>}
+                  </div>
+                  <VisitStatus visit={v} />
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
 
         {/* Tests */}
         <Panel index={6} icon="beaker" title="Water tests"

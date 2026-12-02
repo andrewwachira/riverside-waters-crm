@@ -6,7 +6,7 @@ import { getMessageLogs } from "@/actions/communications";
 const input = "rounded border border-stroke bg-transparent px-3 py-2 text-sm text-black outline-none focus:border-primary dark:border-form-strokedark dark:bg-form-input dark:text-white";
 const formatWhen = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" }) : "";
 
-const TYPE_LABELS = { Manual: "Manual", Reminder: "Due-soon reminder", PastDue: "Past-due reminder", Retry: "Reminder retry" };
+const TYPE_LABELS = { Manual: "Manual", Reminder: "Due-soon reminder", PastDue: "Past-due reminder", Visit: "Site visit", Retry: "Reminder retry" };
 
 // Every SMS sent to Riverside Water clients, newest first
 function MessageLogs({ refreshKey }) {
@@ -62,6 +62,7 @@ function MessageLogs({ refreshKey }) {
                     <option value="Manual">Manual</option>
                     <option value="Reminder">Due-soon reminders</option>
                     <option value="PastDue">Past-due reminders</option>
+                    <option value="Visit">Site visits</option>
                     <option value="Retry">Reminder retries</option>
                 </select>
                 <select value={status} onChange={applyFilter(setStatus)} className={input}>

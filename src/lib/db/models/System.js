@@ -9,6 +9,13 @@ const systemSchema = new mongoose.Schema(
             password: {type:String}
         },
         adminAccounts:{type:Number, required:true, default: 2},
+        // The last Google Calendar run, shown in Settings
+        calendarSync: {
+            at: {type:Date},
+            total: {type:Number},
+            left: {type:Number},
+            error: {type:String}
+        },
     },
     {
         timestamps:true

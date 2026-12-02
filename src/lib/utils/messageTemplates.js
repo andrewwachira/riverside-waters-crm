@@ -10,23 +10,38 @@ export const DEFAULT_REMINDER_TEMPLATE =
 
 export const PAST_DUE_TEMPLATE_KEY = "filterPastDue";
 
-// Sent a few days after a filter's replacement date has passed (and by the one-off catch-up)
+// Sent a few days after a filter's replacement date has passed (and from the Scheduler's Overdue tab)
 export const DEFAULT_PAST_DUE_TEMPLATE =
     "URGENT {firstName}: your Riverside Water {filters} expired and your water is no longer protected. Call us today to book a replacement.";
 
-// The automatic templates, in the order the Templates tab shows them
+export const VISIT_TEMPLATE_KEY = "visitBooked";
+
+// Sent when a site visit is booked or moved, if the admin leaves "Text the client" ticked
+export const DEFAULT_VISIT_TEMPLATE =
+    "Hi {firstName}, Riverside Water will visit you on {visitDate} at {visitTime}. Call us if this time doesn't suit you.";
+
+// The system templates, in the order the Templates tab shows them. `required`: placeholders the text must keep
 export const SYSTEM_TEMPLATES = [
     {
         key: REMINDER_TEMPLATE_KEY,
         name: "Filter due soon (automatic, ~30 days before)",
         description: "Sent automatically about one month before a client's filter is due.",
         defaultBody: DEFAULT_REMINDER_TEMPLATE,
+        required: ["{filters}"],
     },
     {
         key: PAST_DUE_TEMPLATE_KEY,
         name: "Filter past due (automatic, 3 days after)",
-        description: "Sent automatically 3 days after a filter's replacement date has passed, and by the past-due catch-up on the Scheduler.",
+        description: "Sent automatically 3 days after a filter's replacement date has passed, and when you text clients from the Scheduler's Overdue tab.",
         defaultBody: DEFAULT_PAST_DUE_TEMPLATE,
+        required: ["{filters}"],
+    },
+    {
+        key: VISIT_TEMPLATE_KEY,
+        name: "Site visit booked",
+        description: "Sent when you book or move a site visit on the Scheduler and choose to text the client.",
+        defaultBody: DEFAULT_VISIT_TEMPLATE,
+        required: ["{visitDate}", "{visitTime}"],
     },
 ];
 export const isSystemTemplateKey = (key) => SYSTEM_TEMPLATES.some((t) => t.key === key);
@@ -36,7 +51,9 @@ export const PLACEHOLDERS = [
     { token: "{firstName}", description: "Client's first name" },
     { token: "{lastName}", description: "Client's last name" },
     { token: "{fullName}", description: "Client's first and last name" },
-    { token: "{filters}", description: "Filters and their due dates (automatic templates only)", reminderOnly: true },
+    { token: "{filters}", description: "Filters and their due dates (reminders only)", systemOnly: true },
+    { token: "{visitDate}", description: "Day of the visit, e.g. Thu 10 Dec (visit text only)", systemOnly: true },
+    { token: "{visitTime}", description: "Time of the visit, e.g. 2:30 PM (visit text only)", systemOnly: true },
 ];
 
 export const MAX_MESSAGE_LENGTH = 900;

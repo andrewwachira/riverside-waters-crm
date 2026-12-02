@@ -74,7 +74,7 @@ export const getMessageLogs = async ({ page = 1, limit = 25, search = "", type =
         const pageNum = Math.max(parseInt(page, 10) || 1, 1);
 
         const query = { organisation: "rsw" };
-        if (["Manual", "Reminder", "PastDue", "Retry"].includes(type)) query.type = type;
+        if (["Manual", "Reminder", "PastDue", "Visit", "Retry"].includes(type)) query.type = type;
         if (["Sent", "Failed"].includes(status)) query.status = status;
         if (isId(clientId)) query.clientId = clientId;
         const term = String(search ?? "").trim();
@@ -146,6 +146,7 @@ export const getTemplates = async () => {
                 name: def.name,
                 description: def.description,
                 defaultBody: def.defaultBody,
+                required: def.required,
                 isSystem: true,
             };
         });
@@ -169,9 +170,8 @@ export const saveTemplate = async ({ id, key, name, body }) => {
 
         if (isSystemTemplateKey(key)) {
             const def = SYSTEM_TEMPLATES.find((t) => t.key === key);
-            if (!text.includes("{filters}")) {
-                return { status: 422, error: "Automatic reminder templates must include {filters}, otherwise clients won't know which filters are meant." };
-            }
+            const left = def.required.filter((token) => !text.includes(token));
+            if (left.length) return { status: 422, error: `This template must include ${left.join(" and ")}, otherwise the client won't know what is meant.` };
             await MessageTemplate.findOneAndUpdate(
                 { key },
                 { $set: { body: text, updatedBy }, $setOnInsert: { key, name: def.name, isSystem: true, organisation: "rsw" } },

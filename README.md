@@ -34,3 +34,18 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
+
+## Google Calendar
+
+The Scheduler's site visits and filter due dates are copied to one Google calendar (never back). Visits are sent
+when they are booked or changed; everything is checked by each `/api/queue-processor` call. It is off until two
+environment variables are set:
+
+- `GOOGLE_CALENDAR_ID`: the calendar's ID (Google Calendar > the calendar's settings > Integrate calendar)
+- `GOOGLE_SERVICE_ACCOUNT_KEY`: the whole JSON key file of a service account, from { to }
+
+Setup: in Google Cloud, turn on the Google Calendar API, create a service account (no roles needed) and a JSON key
+for it. In Google Calendar, create a calendar and share it with the service account's email with "Make changes to
+events". Set the variables on Vercel (Production only), redeploy, then press "Update now" in Settings.
+
+Don't set them for local development: the test copy would overwrite the office's calendar.

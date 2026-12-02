@@ -1,6 +1,6 @@
 'use server'
-// Server actions for filter reminders: the Scheduler's month table and the one-off
-// past-due catch-up. Each action checks the session itself (server actions can be
+// Server actions for filter reminders: the Scheduler's month table and its
+// Overdue tab. Each action checks the session itself (server actions can be
 // called from any page URL).
 import mongoose from "mongoose";
 import db from "@/lib/db";
@@ -9,12 +9,15 @@ import Client from "@/lib/db/models/Client";
 import Filter from "@/lib/db/models/Filter";
 import AdminActivity from "@/lib/db/models/AdminActivity";
 import { normalizeKenyanPhone } from "@/lib/utils/phone";
-import { latestFilterRecords, buildReminderRows, eligibleTypes, sendFilterReminder, sendAdminDigest, startOfDay, FILTER_TYPES, systemsByClient, withoutInactiveSystems } from "@/lib/queue/reminders";
+import { findVisits, upcomingVisits } from "@/lib/visits/server";
+import { clientVars } from "@/lib/utils/messaging";
+import { dayKey, todayKey } from "@/lib/utils/schedule";
+import { latestFilterRecords, buildReminderRows, eligibleTypes, sendFilterReminder, sendAdminDigest, FILTER_TYPES, systemsByClient, withoutInactiveSystems } from "@/lib/queue/reminders";
 
 const NOT_SIGNED_IN = { status: 401, error: "This operation is only possible if you are logged in as an admin" };
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Kept small so each call finishes well within a serverless time limit; the page sends in batches
-const CATCH_UP_BATCH = 5;
+const SEND_BATCH = 5;
 
 async function signedInAdmin() {
     const user = (await auth())?.user;
@@ -31,6 +34,7 @@ async function clientsFor(records) {
 /**
  * Every filter due in the given month (latest replacement round per client), with whether
  * the client got the due-soon reminder and, once expired, the past-due reminder.
+ * Also the month's site visits, and the next booked visit of each system (`booked`).
  * month: 0-11
  */
 export const getScheduleForMonth = async ({ year, month }) => {
@@ -54,74 +58,72 @@ export const getScheduleForMonth = async ({ year, month }) => {
             const d = new Date(new Date(row.dueDate).toLocaleString("en-US", { timeZone: "Africa/Nairobi" }));
             return d.getFullYear() === y && d.getMonth() === m;
         };
-        const rows = await buildReminderRows(records, clientsById, { include: inMonth, systemsMap });
-        return { status: 200, rows };
+        const monthText = String(m + 1).padStart(2, "0");
+        const [rows, visits, booked] = await Promise.all([
+            buildReminderRows(records, clientsById, { include: inMonth, systemsMap }),
+            findVisits({ day: { $gte: `${y}-${monthText}-01`, $lte: `${y}-${monthText}-31` }, status: { $ne: "Cancelled" } }),
+            upcomingVisits(),
+        ]);
+        return { status: 200, rows, visits, booked };
     } catch (error) {
         return { status: 500, error: error.message, rows: [] };
     }
 };
 
 /**
- * Filters that are past due right now and haven't had a past-due reminder yet,
- * grouped per client record. Inactive clients are left out.
+ * Every active system whose latest replacement round has a filter past its date and not replaced,
+ * most recently expired first. `filters` are the expired ones (newest first) with their past-due SMS;
+ * `waiting` are those of them that haven't had one. Inactive clients and systems are left out.
  */
-export const getPastDueCandidates = async () => {
+export const getOverdueSystems = async () => {
     try {
-        if (!(await signedInAdmin())) return { ...NOT_SIGNED_IN, candidates: [] };
+        if (!(await signedInAdmin())) return { ...NOT_SIGNED_IN, systems: [] };
         await db.connect();
-        const today = startOfDay();
-        const latest = await latestFilterRecords({
-            $or: FILTER_TYPES.map((name) => ({
-                [`${name}_ChangeDate`]: { $lt: today },
-                status: { $elemMatch: { filterName: name, status: { $in: ["Active", "Past Due"] } } },
-            })),
-        });
-        // Inactive purification systems get no reminders
-        const systemsMap = await systemsByClient(latest.map((r) => String(r.clientId)));
-        const records = await withoutInactiveSystems(latest, systemsMap);
+        // The latest round is found first and checked afterwards, so an older round can never stand in for it
+        const expired = (await latestFilterRecords()).filter((r) => eligibleTypes(r, "pastDue", { catchUp: true }).length);
+        const systemsMap = await systemsByClient(expired.map((r) => String(r.clientId)));
+        const records = await withoutInactiveSystems(expired, systemsMap);
         const clientsById = await clientsFor(records);
-        // One row per filter with its reminder history, recipient and system (see reminders.js)
-        const rows = await buildReminderRows(records, clientsById, { systemsMap });
-        const rowsByRecord = new Map();
-        for (const row of rows) {
-            if (!rowsByRecord.has(row.filterId)) rowsByRecord.set(row.filterId, []);
-            rowsByRecord.get(row.filterId).push(row);
-        }
+        // Days are counted in Kenyan time, like the calendar
+        const today = Date.parse(todayKey());
+        const daysOverdue = (date) => Math.round((today - Date.parse(dayKey(date))) / DAY_MS);
+        const booked = await upcomingVisits();
+        const rows = await buildReminderRows(records, clientsById, {
+            systemsMap,
+            include: (row) => clientsById.has(row.clientId) && row.clientActive && row.status !== "Replaced" && daysOverdue(row.dueDate) >= 1,
+        });
 
-        const candidates = [];
-        for (const rec of records) {
-            const clientId = String(rec.clientId);
-            const client = clientsById.get(clientId);
-            if (!client || client.isActive === false) continue;
-            const recRows = rowsByRecord.get(String(rec._id)) || [];
-            const alreadySent = new Set(recRows.filter((r) => ["sent", "failed", "pending"].includes(r.pastDue?.state)).map((r) => r.filterName));
-            const filters = eligibleTypes(rec, "pastDue", { catchUp: true })
-                .filter((f) => !alreadySent.has(f.filterName))
-                .map((f) => ({
-                    filterName: f.filterName,
-                    label: f.friendlyName,
-                    dueDate: new Date(f.dueDate).toISOString(),
-                    daysOverdue: Math.round((today - startOfDay(f.dueDate)) / DAY_MS),
-                }));
-            if (!filters.length) continue;
-            const first = recRows[0] || {};
-            const phone = first.phoneNumber || client.phoneNumber;
-            candidates.push({
-                filterId: String(rec._id),
-                clientId,
-                clientName: `${(client.firstName || "").trim()} ${(client.lastName || "").trim()}`.trim(),
-                systemLabel: first.systemLabel || null,
-                recipientName: first.recipientName || null,
-                phoneNumber: phone,
-                phoneValid: !!normalizeKenyanPhone(phone),
-                filters,
-                mostDaysOverdue: Math.max(...filters.map((f) => f.daysOverdue)),
+        const byRecord = new Map();
+        for (const row of rows) {
+            if (!byRecord.has(row.filterId)) {
+                byRecord.set(row.filterId, {
+                    filterId: row.filterId,
+                    clientId: row.clientId,
+                    clientName: row.clientName,
+                    systemId: row.systemId,
+                    systemLabel: row.systemLabel,
+                    place: row.systemLabel || row.location,
+                    recipientName: row.recipientName,
+                    smsName: clientVars({ firstName: row.recipientFirstName, lastName: row.recipientLastName }), // {firstName} etc. in the SMS
+                    phoneNumber: row.phoneNumber,
+                    phoneValid: !!normalizeKenyanPhone(row.phoneNumber),
+                    visit: booked[row.systemId] || booked[row.clientId] || null, // the next booked visit
+                    filters: [],
+                });
+            }
+            byRecord.get(row.filterId).filters.push({
+                filterName: row.filterName, label: row.label, dueDate: row.dueDate, daysOverdue: daysOverdue(row.dueDate), pastDue: row.pastDue,
             });
         }
-        candidates.sort((a, b) => a.mostDaysOverdue - b.mostDaysOverdue || a.clientName.localeCompare(b.clientName));
-        return { status: 200, candidates };
+        const systems = [...byRecord.values()];
+        for (const s of systems) {
+            s.filters.sort((x, y) => x.daysOverdue - y.daysOverdue);
+            s.waiting = s.filters.filter((f) => !["sent", "failed", "pending"].includes(f.pastDue.state));
+        }
+        systems.sort((x, y) => x.filters[0].daysOverdue - y.filters[0].daysOverdue || x.clientName.localeCompare(y.clientName));
+        return { status: 200, systems };
     } catch (error) {
-        return { status: 500, error: error.message, candidates: [] };
+        return { status: 500, error: error.message, systems: [] };
     }
 };
 
@@ -129,14 +131,14 @@ export const getPastDueCandidates = async () => {
  * Sends the past-due reminder for up to 5 filter records (the page calls this repeatedly
  * for larger selections). Clients already reminded are skipped, never texted twice.
  */
-export const sendPastDueCatchUp = async ({ filterIds }) => {
+export const sendPastDueReminders = async ({ filterIds }) => {
     try {
         const admin = await signedInAdmin();
         if (!admin) return NOT_SIGNED_IN;
         const ids = [...new Set((Array.isArray(filterIds) ? filterIds : []).map(String))]
             .filter((id) => mongoose.Types.ObjectId.isValid(id));
         if (!ids.length) return { status: 422, error: "Nothing selected." };
-        if (ids.length > CATCH_UP_BATCH) return { status: 422, error: `Send at most ${CATCH_UP_BATCH} at a time.` };
+        if (ids.length > SEND_BATCH) return { status: 422, error: `Send at most ${SEND_BATCH} at a time.` };
 
         await db.connect();
         const results = [];
@@ -153,7 +155,7 @@ export const sendPastDueCatchUp = async ({ filterIds }) => {
         if (sent) {
             await new AdminActivity({
                 name: "PAST-DUE REMINDERS",
-                activity: { admin: admin.name, adminId: admin._id, action: `Sent ${sent} past-due reminder(s) from the Scheduler catch-up` },
+                activity: { admin: admin.name, adminId: admin._id, action: `Sent ${sent} past-due reminder(s) from the Scheduler` },
                 date: Date.now(),
             }).save();
         }

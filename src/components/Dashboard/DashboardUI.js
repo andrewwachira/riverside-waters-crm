@@ -231,12 +231,12 @@ const DashboardUI = () => {
       <div className="mt-6 grid grid-cols-1 gap-6">
         <Panel index={6} icon="alert" tone={s?.overdueFilters ? "danger" : "good"} title="Overdue" count={s?.overdueFilters}
           subtitle={s ? `Past their replacement date across ${plural(s.overdueClients, "client")} - most recently expired first` : null}
-          action={<ActionLink href="/dashboard/scheduler">Past-due catch-up</ActionLink>}>
+          action={<ActionLink href="/dashboard/scheduler?tab=overdue">See all</ActionLink>}>
           {loading ? <TableSkeleton /> : (
             <>
               <ReminderTable rows={data?.overdue || []} emptyText="Nothing is overdue. Nice work!" />
               {s?.overdueFilters > (data?.overdue?.length || 0) && (
-                <p className="mt-3 text-sm text-body dark:text-bodydark">Showing {data.overdue.length} of {s.overdueFilters}. The Scheduler&apos;s past-due catch-up lists them all.</p>
+                <p className="mt-3 text-sm text-body dark:text-bodydark">Showing {data.overdue.length} of {s.overdueFilters}. The Scheduler&apos;s Overdue tab lists them all.</p>
               )}
             </>
           )}

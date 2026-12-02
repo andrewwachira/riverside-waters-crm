@@ -7,7 +7,7 @@ const messageLogSchema = new mongoose.Schema(
         organisation: {type: String, enum: ["rsw", "rsd"], default: "rsw"},
         // Messages sent together (one "Send" click, one reminder) share a batchId
         batchId: {type: String, required: true},
-        type: {type: String, enum: ["Manual", "Reminder", "PastDue", "Retry"], required: true}, // Reminder = due soon, PastDue = filter expired
+        type: {type: String, enum: ["Manual", "Reminder", "PastDue", "Visit", "Retry"], required: true}, // Reminder = due soon, PastDue = filter expired, Visit = site visit booked
         clientId: {type: mongoose.Schema.Types.ObjectId, ref: "Client"},
         clientName: {type: String},            // kept even if the client is later deleted
         phoneNumber: {type: String, required: true},

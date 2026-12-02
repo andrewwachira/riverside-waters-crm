@@ -38,7 +38,7 @@ const toLogError = (error) => String(error?.message || error).slice(0, 500);
  *
  * recipients: [{ clientId, firstName, lastName, phoneNumber }]
  * message:    text; {firstName}/{lastName}/{fullName} are filled in per recipient
- * type:       "Manual" | "Reminder" | "Retry"
+ * type:       "Manual" | "Reminder" | "PastDue" | "Visit" | "Retry"
  * sentBy:     { adminId, name } (omit for automatic messages)
  *
  * Messages without placeholders go out in batches (one gateway call per 100 numbers);

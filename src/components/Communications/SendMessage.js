@@ -149,7 +149,7 @@ function SendMessage({ onSent, templatesVersion = 0 }) {
                 <textarea ref={textRef} value={message} onChange={(e) => setMessage(e.target.value)} maxLength={MAX_MESSAGE_LENGTH} rows={7} placeholder="Type your message..." className={input} />
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     <span>Insert:</span>
-                    {PLACEHOLDERS.filter((p) => !p.reminderOnly).map((p) => (
+                    {PLACEHOLDERS.filter((p) => !p.systemOnly).map((p) => (
                         <button key={p.token} type="button" title={p.description} onClick={() => insert(p.token)} className="rounded border border-stroke px-2 py-1 hover:bg-gray-2 dark:border-strokedark dark:hover:bg-meta-4">{p.token}</button>
                     ))}
                     <span className="ml-auto">{[...preview].length} characters - {parts} SMS {parts === 1 ? "part" : "parts"} per client</span>

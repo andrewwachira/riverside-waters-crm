@@ -1,5 +1,5 @@
 // Filter replacement reminders: which filters need one, sending them, and tracking
-// what was sent. Used by the daily cron, the Scheduler's past-due catch-up, the client
+// what was sent. Used by the daily cron, the Scheduler's Overdue tab, the client
 // profile and the Scheduler table.
 //
 // Two reminders per filter (u3/ro/pc/rc) and per due date:
@@ -372,9 +372,12 @@ export async function buildReminderRows(records, clientsById, { include = () => 
                 // Where the reminder goes: the system's onsite contact
                 phoneNumber: recipient?.phoneNumber || client?.phoneNumber || '',
                 recipientName: recipient && recipient.kind !== 'primary' ? recipient.name : null,
+                recipientFirstName: recipient?.firstName || '',
+                recipientLastName: recipient?.lastName || '',
                 clientActive: client?.isActive !== false,
                 systemId: system ? String(system._id) : null,
                 systemLabel: list.length > 1 && system ? labelOfSystem(system) : null,
+                location: system?.residence || '',
                 systemActive: system?.isActive !== false,
                 filterName: name,
                 label: filterLabel(name),

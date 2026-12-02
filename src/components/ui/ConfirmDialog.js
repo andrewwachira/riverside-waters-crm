@@ -6,7 +6,7 @@ import { Icon } from "@/components/ui";
 // A calm confirmation dialog: title, message, a danger (or primary) confirm button and Cancel.
 // Escape or a click on the backdrop cancels. Focus starts on Cancel, so Enter never confirms by accident.
 // Rendered into <body>: inside an animated panel (CSS transform) "fixed" would be confined to the panel.
-export default function ConfirmDialog({ open, title, message, confirmLabel = "Confirm", tone = "danger", busy = false, onConfirm, onCancel }) {
+export default function ConfirmDialog({ open, title, message, confirmLabel = "Confirm", cancelLabel = "Cancel", tone = "danger", busy = false, onConfirm, onCancel }) {
     const cancelRef = useRef(null);
 
     useEffect(() => {
@@ -35,7 +35,7 @@ export default function ConfirmDialog({ open, title, message, confirmLabel = "Co
                 </div>
                 <div className="mt-6 flex justify-end gap-3">
                     <button ref={cancelRef} type="button" onClick={onCancel}
-                        className="rounded-xl border border-stroke px-4 py-2.5 text-sm font-medium transition hover:border-primary hover:text-primary dark:border-strokedark">Cancel</button>
+                        className="rounded-xl border border-stroke px-4 py-2.5 text-sm font-medium transition hover:border-primary hover:text-primary dark:border-strokedark">{cancelLabel}</button>
                     <button type="button" onClick={onConfirm} disabled={busy}
                         className={`rounded-xl px-4 py-2.5 text-sm font-medium text-white transition disabled:opacity-60 ${confirmStyle}`}>{busy ? "Working..." : confirmLabel}</button>
                 </div>

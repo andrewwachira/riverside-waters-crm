@@ -11,6 +11,8 @@ import { Icon, Panel, initials } from '@/components/ui';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Toggle from '@/components/Settings/Toggle';
 import SystemTypes from '@/components/Settings/SystemTypes';
+import VisitTeam from '@/components/Settings/VisitTeam';
+import GoogleCalendar from '@/components/Settings/GoogleCalendar';
 import useColorMode from '@/hooks/useColorMode';
 
 const fetchJson = async (key) => {
@@ -173,6 +175,11 @@ function Settings() {
 
         {/* Purification system types */}
         <SystemTypes index={1} />
+
+        {/* People who go on site visits */}
+        <VisitTeam index={2} />
+
+        <GoogleCalendar index={2} />
 
         {/* Sign-in */}
         <Panel index={2} icon="key" title="Sign-in" subtitle={isRoot ? "How admins sign in to this panel." : `How admins sign in to this panel. ${rootOnly}`}>

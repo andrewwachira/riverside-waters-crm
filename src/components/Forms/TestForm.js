@@ -9,6 +9,7 @@ import useColorMode from '@/hooks/useColorMode';
 import { UploadButton } from '@/lib/utils/uploadthing';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
+import useFormLink from '@/hooks/useFormLink';
 
 function TestForm() {
     const [colorMode] = useColorMode(); // Removed unused setter
@@ -18,6 +19,9 @@ function TestForm() {
     const [systems, setSystems] = useState([]);       // that client's purification systems
     const [systemsLoading, setSystemsLoading] = useState(false);
     const [systemId, setSystemId] = useState("");     // the system whose water was tested
+
+    // Opened from a finished site visit: that client and system are chosen
+    const link = useFormLink("tests", () => setTestFormOpen(true));
 
     useEffect(() => {
         setSystemId("");
@@ -30,12 +34,14 @@ function TestForm() {
             const list = res.systems || [];
             setSystems(list);
             const active = list.filter((s) => s.isActive);
-            if (list.length === 1) setSystemId(list[0]._id);
+            const linked = link.current?.client === testClient._id && list.find((s) => s._id === link.current.system);
+            if (linked) setSystemId(linked._id);
+            else if (list.length === 1) setSystemId(list[0]._id);
             else if (active.length === 1) setSystemId(active[0]._id);
             setSystemsLoading(false);
         })();
         return () => { cancelled = true; };
-    }, [testClient?._id]);
+    }, [testClient?._id, link]);
     const [inputRows, setInputRows] = useState([]);
     const [nextId, setNextId] = useState(0);
     const [clients, setClients] = useState([]);
@@ -60,6 +66,8 @@ function TestForm() {
                 // getClients returns an object ({message} / {error}) instead of a list when it fails
                 if (Array.isArray(clients)) {
                     setClients(clients);
+                    const linked = link.current && clients.find((c) => c._id === link.current.client);
+                    if (linked) setTestClient(linked);
                 } else {
                     setClients([]);
                     toast.error(clients?.message || clients?.error || "Failed to load clients", { id: "clients-load-error" });
@@ -72,7 +80,7 @@ function TestForm() {
             }
         }
         fetchClients();
-    }, [testFormOpen]);
+    }, [testFormOpen, link]);
 
     const addRow = () => {
         const id = nextId;

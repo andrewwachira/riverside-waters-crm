@@ -4,6 +4,7 @@ import { getClients, saveFilterInfo, getFilterData, saveMissingRound } from '@/a
 import { getClientSystems } from '@/actions/purificationSystems';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
+import useFormLink from '@/hooks/useFormLink';
 import SystemPicker from '../PurificationSystems/SystemPicker';
 import FilterRoundFields, { FILTERS, DEFAULT_PERIODS, todayISO, toISODay } from '../FormElements/FilterElements/FilterRoundFields';
 
@@ -33,6 +34,9 @@ function FilterForm() {
     const [missingAfter,setMissingAfter] = useState("");   // id of the known round it follows
     const [missingComment,setMissingComment] = useState("");
 
+    // Opened from a finished site visit: that client, system and day are filled in
+    const link = useFormLink("filters", () => setFilterFormOpen(true));
+
     // Clients list, loaded when the form is opened
     useEffect(()=>{
         if(!filterFormOpen) return;
@@ -42,7 +46,11 @@ function FilterForm() {
             const list = await getClients();
             if(cancelled) return;
             // getClients returns an object ({message} / {error}) instead of a list when it fails
-            if (Array.isArray(list)) setClients(list);
+            if (Array.isArray(list)) {
+                setClients(list);
+                const linked = link.current && list.find((c) => c._id === link.current.client);
+                if (linked) setSelectedClient(linked);
+            }
             else {
                 setClients([]);
                 toast.error(list?.message || list?.error || "Failed to load clients", { id: "clients-load-error" });
@@ -50,7 +58,7 @@ function FilterForm() {
             setClientsLoading(false);
         })();
         return () => { cancelled = true; };
-    },[filterFormOpen]);
+    },[filterFormOpen, link]);
 
     // The selected client's purification systems; one active system is picked straight away
     useEffect(()=>{
@@ -65,12 +73,14 @@ function FilterForm() {
             setSystems(list);
             if(res.status !== 200) toast.error(res.error || "Could not load this client's purification systems");
             const active = list.filter((s) => s.isActive);
-            if(list.length === 1) setSystemId(list[0]._id);
+            const linked = link.current?.client === selectedClient._id && list.find((s) => s._id === link.current.system);
+            if(linked) setSystemId(linked._id);
+            else if(list.length === 1) setSystemId(list[0]._id);
             else if(active.length === 1) setSystemId(active[0]._id);
             setSystemsLoading(false);
         })();
         return () => { cancelled = true; };
-    },[selectedClient?._id]);
+    },[selectedClient?._id, link]);
 
     // The selected system's previous rounds
     useEffect(()=>{
@@ -141,7 +151,8 @@ function FilterForm() {
         const codes = value === "Installation" ? FILTERS.map((f) => f.code) : filters;
         if(value === "Installation") setFilters(codes);
         setPeriods(Object.fromEntries(codes.map((code) => [code, DEFAULT_PERIODS[code]])));
-        setChangedOn(value === "Installation" ? toISODay(selectedSystem?.dateOfInstallation) || todayISO() : todayISO());
+        setChangedOn(value === "Installation" ? toISODay(selectedSystem?.dateOfInstallation) || todayISO()
+            : (link.current?.system === systemId && link.current.date) || todayISO());
     };
 
     const finishSelection = () => {
@@ -172,6 +183,7 @@ function FilterForm() {
             });
             if (res?.status === 201) {
                 toast.success(res.message || "Filter info saved");
+                link.current = null;
                 resetRound();
                 setSelectedClient("");
                 setSystemId("");
