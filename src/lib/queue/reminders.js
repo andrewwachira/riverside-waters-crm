@@ -21,7 +21,7 @@ import { latestRoundOf, ROUND_DATE_EXPR } from '@/lib/utils/filterRounds';
 import { systemLabel, resolveOnsiteContact } from '@/lib/utils/purificationSystems';
 import { normalizeKenyanPhone } from '@/lib/utils/phone';
 import Notification from '@/lib/db/models/Notification';
-import { sendEmail } from '@/lib/utils/notificationService';
+import { OFFICE_EMAIL, sendEmail } from '@/lib/utils/notificationService';
 import { sendAndLog, getSystemTemplateBody, renderTemplate, clientVars, filterLabel, describeFilters } from '@/lib/utils/messaging';
 import { REMINDER_TEMPLATE_KEY, PAST_DUE_TEMPLATE_KEY } from '@/lib/utils/messageTemplates';
 
@@ -35,8 +35,6 @@ export const DUE_SOON_WINDOW_DAYS = 2;
 // so a missed cron day or two doesn't skip it
 export const PAST_DUE_AFTER_DAYS = 3;
 export const PAST_DUE_LAST_DAY = 9;
-
-const ADMIN_EMAIL = "riversidewaterlimited@gmail.com";
 
 export const REMINDER_KINDS = {
     dueSoon: { notificationType: 'FilterDueReminder', templateKey: REMINDER_TEMPLATE_KEY, logType: 'Reminder', label: 'Due-soon reminder' },
@@ -163,7 +161,7 @@ async function latestRoundOfSystem(system, systems) {
  * reminder today, so that person gets one text, not one per system.
  * Never sends twice for the same system, filter and due date. The office's copy is not emailed here:
  * the caller collects each adminNote and sends them together with sendAdminDigest. Returns
- *   { sent: true, notificationId, adminNote } | { skipped: true, reason } | { failed: true, error, notificationId }
+ *   { sent: true, notificationId, adminNote } | { skipped: true, reason } | { failed: true, error, notificationId, adminNote }
  */
 export async function sendFilterReminder({ filter, kind, catchUp = false, sentBy }) {
     const K = REMINDER_KINDS[kind];
@@ -230,6 +228,13 @@ export async function sendFilterReminder({ filter, kind, catchUp = false, sentBy
         notificationId: notification._id,
     });
     const logged = outcome.results[0] || {};
+    const adminNote = {
+        kind,
+        clientName: clientVars(client).fullName,
+        sentTo: recipient.kind === 'primary' ? 'the client' : `${recipient.name} (onsite contact)`,
+        phoneNumber: recipient.phoneNumber,
+        filters: filtersText,
+    };
 
     if (outcome.sent > 0) {
         notification.status = 'Sent';
@@ -242,50 +247,35 @@ export async function sendFilterReminder({ filter, kind, catchUp = false, sentBy
         notification.retryCount += 1;
         notification.nextRetryAt = new Date(Date.now() + 4 * 60 * 60 * 1000); // retried by a later cron run
         await notification.save();
-        return { failed: true, error: logged.error, notificationId: notification._id };
+        return { failed: true, error: logged.error, notificationId: notification._id, adminNote: { ...adminNote, error: logged.error } };
     }
 
-    return {
-        sent: true,
-        notificationId: notification._id,
-        adminNote: {
-            kind,
-            clientName: clientVars(client).fullName,
-            sentTo: recipient.kind === 'primary' ? 'the client' : `${recipient.name} (onsite contact)`,
-            filters: filtersText,
-        },
-    };
+    return { sent: true, notificationId: notification._id, adminNote };
 }
 
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /**
- * One email to the office listing the reminders a run sent. Called after the texts, and capped at
- * ADMIN_DIGEST_TIMEOUT_MS: an email per text used to wait out the mail server's 10s timeout each
- * time, which left most texts unsent. Best-effort: never throws. Returns true if it was sent.
+ * One email to the office listing the reminders a run sent, and the ones that could not be sent so
+ * someone can call. Called after the texts, and capped at ADMIN_DIGEST_TIMEOUT_MS: an email per text
+ * used to wait out the mail server's 10s timeout each time, which left most texts unsent. Best-effort:
+ * never throws; the email log shows what happened. Returns true if it was sent.
  */
 export async function sendAdminDigest(notes) {
     if (!notes.length) return false;
-    const section = (kind, title) => {
-        const list = notes.filter((n) => n.kind === kind);
-        if (!list.length) return '';
-        return `<h3>${title} (${list.length})</h3><p>${list.map((n) =>
-            `<b>${escapeHtml(n.clientName)}</b>: ${escapeHtml(n.filters)}. SMS sent to ${escapeHtml(n.sentTo)}.`).join('<br>')}</p>`;
-    };
-    let timer;
+    const failed = notes.filter((n) => n.error), sent = notes.filter((n) => !n.error);
+    const section = (list, title, ending) => list.length
+        ? `<h3>${title} (${list.length})</h3><p>${list.map((n) => `<b>${escapeHtml(n.clientName)}</b>: ${escapeHtml(n.filters)}. ${escapeHtml(ending(n))}`).join('<br>')}</p>`
+        : '';
+    const texted = (n) => `SMS sent to ${n.sentTo}.`;
+    const subject = [sent.length && `Filter reminders sent: ${sent.length}`, failed.length && `${sent.length ? 'not sent' : 'Filter reminders not sent'}: ${failed.length}`].filter(Boolean).join(', ');
     try {
-        const email = sendEmail(ADMIN_EMAIL, `Filter reminders sent: ${notes.length}`,
-            `<p>Dear Admin, these filter reminders were sent by SMS:</p>${section('pastDue', 'Past their replacement date')}${section('dueSoon', 'Due in about a month')}`);
-        const timeout = new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('the mail server took too long')), ADMIN_DIGEST_TIMEOUT_MS);
-        });
-        await Promise.race([email, timeout]);
+        await sendEmail(OFFICE_EMAIL, subject,
+            `<p>Dear Admin, here are today's filter reminders:</p>${section(failed, 'Not texted, please call', (n) => `${n.phoneNumber}: ${n.error}.`)}${section(sent.filter((n) => n.kind === 'pastDue'), 'Past their replacement date', texted)}${section(sent.filter((n) => n.kind === 'dueSoon'), 'Due in about a month', texted)}`,
+            { type: 'Reminders', timeoutMs: ADMIN_DIGEST_TIMEOUT_MS });
         return true;
     } catch (error) {
-        console.error(`Failed to email the reminder summary to the admin (${notes.length} texts were sent):`, error.message);
-        return false;
-    } finally {
-        clearTimeout(timer);
+        return false; // already reported and logged by sendEmail
     }
 }
 

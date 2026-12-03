@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
 import { editClientData } from '@/actions/server';
 import { validateKenyanPhone } from '@/lib/utils/phone';
@@ -59,7 +58,7 @@ function EditClientInfo({ params }) {
   };
 
   return (
-    <DefaultLayout>
+    <>
       <Breadcrumb pageName="clients" additonalRoute="edit-client-info" />
       <Panel icon="user" title="Edit client details"
         subtitle="Location and installation date belong to each purification system: edit them on the client's page.">
@@ -99,7 +98,7 @@ function EditClientInfo({ params }) {
         )}
       </Panel>
       <div className="h-[20vh]" />
-    </DefaultLayout>
+    </>
   )
 }
 

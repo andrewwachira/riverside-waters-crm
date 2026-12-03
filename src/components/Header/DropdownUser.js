@@ -38,7 +38,7 @@ const DropdownUser = () => {
           </span>
           <span className="block text-xs">
             {/* useSession() returns { data, status }: the user is under data */}
-            {session?.data?.user?.isSuperAdmin ? "Root Admin" : "Sub Admin"}
+            {!session?.data?.user ? "" : session.data.user.isSuperAdmin ? "Root Admin" : "Sub Admin"}
           </span>
         </span>
 

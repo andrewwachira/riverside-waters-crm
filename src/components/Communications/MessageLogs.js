@@ -8,8 +8,10 @@ const formatWhen = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "
 
 const TYPE_LABELS = { Manual: "Manual", Reminder: "Due-soon reminder", PastDue: "Past-due reminder", Visit: "Site visit", Retry: "Reminder retry" };
 
-// Every SMS sent to Riverside Water clients, newest first
-function MessageLogs({ refreshKey }) {
+// Every SMS sent by one organisation, newest first. Dental texts are all sent by hand, so they have no type.
+function MessageLogs({ refreshKey, organisation = "rsw", initialStatus = "" }) {
+    const dental = organisation === "rsd";
+    const columns = dental ? 6 : 7;
     const [logs, setLogs] = useState([]);
     const [total, setTotal] = useState(0);
     const [totals, setTotals] = useState({ sent: 0, failed: 0 });
@@ -18,7 +20,7 @@ function MessageLogs({ refreshKey }) {
     const [searchInput, setSearchInput] = useState("");
     const [search, setSearch] = useState("");
     const [type, setType] = useState("");
-    const [status, setStatus] = useState("");
+    const [status, setStatus] = useState(initialStatus);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [openId, setOpenId] = useState(null);
@@ -27,7 +29,7 @@ function MessageLogs({ refreshKey }) {
         setLoading(true);
         setError(null);
         try {
-            const res = await getMessageLogs({ page, limit, search, type, status });
+            const res = await getMessageLogs({ page, limit, search, type, status, organisation });
             if (res.error) setError(res.error);
             setLogs(res.logs || []);
             setTotal(res.total || 0);
@@ -37,7 +39,7 @@ function MessageLogs({ refreshKey }) {
         } finally {
             setLoading(false);
         }
-    }, [page, limit, search, type, status]);
+    }, [page, limit, search, type, status, organisation]);
 
     useEffect(() => { load(); }, [load, refreshKey]);
 
@@ -45,7 +47,7 @@ function MessageLogs({ refreshKey }) {
     const applyFilter = (setter) => (e) => { setter(e.target.value); setPage(1); };
 
     return (
-        <div className="rounded-md border border-stroke bg-white p-5 shadow-default dark:border-strokedark dark:bg-boxdark">
+        <div className="rounded-2xl border border-stroke bg-white p-5 shadow-default dark:border-strokedark dark:bg-boxdark sm:p-6">
             <div className="mb-4 flex flex-wrap items-center gap-4">
                 <h3 className="text-lg font-semibold text-black dark:text-white">Message log</h3>
                 <span className="text-sm text-meta-3">{totals.sent} sent</span>
@@ -54,18 +56,18 @@ function MessageLogs({ refreshKey }) {
             </div>
 
             <form className="mb-4 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); setSearch(searchInput.trim()); setPage(1); }}>
-                <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search client, phone or message text" className={`${input} min-w-[240px] flex-1`} />
+                <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} aria-label="Search the message log" placeholder={dental ? "Search name, phone or message text" : "Search client, phone or message text"} className={`${input} min-w-[200px] flex-1`} />
                 <button type="submit" className="rounded bg-primary px-4 py-2 text-sm text-white hover:bg-opacity-90">Search</button>
                 {search && <button type="button" onClick={() => { setSearch(""); setSearchInput(""); setPage(1); }} className="rounded bg-rose-600 px-4 py-2 text-sm text-white hover:bg-opacity-90">Clear</button>}
-                <select value={type} onChange={applyFilter(setType)} className={input}>
+                {!dental && <select aria-label="Type of message" value={type} onChange={applyFilter(setType)} className={input}>
                     <option value="">All types</option>
                     <option value="Manual">Manual</option>
                     <option value="Reminder">Due-soon reminders</option>
                     <option value="PastDue">Past-due reminders</option>
                     <option value="Visit">Site visits</option>
                     <option value="Retry">Reminder retries</option>
-                </select>
-                <select value={status} onChange={applyFilter(setStatus)} className={input}>
+                </select>}
+                <select aria-label="Sent or failed" value={status} onChange={applyFilter(setStatus)} className={input}>
                     <option value="">Sent and failed</option>
                     <option value="Sent">Sent</option>
                     <option value="Failed">Failed</option>
@@ -79,9 +81,9 @@ function MessageLogs({ refreshKey }) {
                     <thead>
                         <tr className="bg-gray-2 dark:bg-meta-4">
                             <th className="p-2.5 font-medium">Date (EAT)</th>
-                            <th className="p-2.5 font-medium">Client</th>
+                            <th className="p-2.5 font-medium">{dental ? "Patient" : "Client"}</th>
                             <th className="p-2.5 font-medium">Phone</th>
-                            <th className="p-2.5 font-medium">Type</th>
+                            {!dental && <th className="p-2.5 font-medium">Type</th>}
                             <th className="p-2.5 font-medium">Message</th>
                             <th className="p-2.5 font-medium">Status</th>
                             <th className="p-2.5 font-medium">Sent by</th>
@@ -89,9 +91,9 @@ function MessageLogs({ refreshKey }) {
                     </thead>
                     <tbody>
                         {loading ? (
-                            <tr><td colSpan={7} className="p-6 text-center">Loading...</td></tr>
+                            <tr><td colSpan={columns} className="p-6 text-center">Loading...</td></tr>
                         ) : !logs.length ? (
-                            <tr><td colSpan={7} className="p-6 text-center">{search || type || status ? "No messages match these filters." : "No messages have been sent yet."}</td></tr>
+                            <tr><td colSpan={columns} className="p-6 text-center">{search || type || status ? "No messages match these filters." : dental ? "No dental messages recorded yet. Texts sent before this log was added are not listed." : "No messages have been sent yet."}</td></tr>
                         ) : logs.map((l) => (
                             <Fragment key={l._id}>
                                 <tr onClick={() => setOpenId(openId === l._id ? null : l._id)} className="cursor-pointer border-b border-stroke align-top hover:bg-gray-2 dark:border-strokedark dark:hover:bg-meta-4">
@@ -100,7 +102,7 @@ function MessageLogs({ refreshKey }) {
                                         {l.clientId ? <Link href={`/dashboard/clients/${l.clientId}`} onClick={(e) => e.stopPropagation()} className="underline">{l.clientName || "Client"}</Link> : (l.clientName || "-")}
                                     </td>
                                     <td className="whitespace-nowrap p-2.5">{l.phoneNumber}</td>
-                                    <td className="whitespace-nowrap p-2.5">{TYPE_LABELS[l.type] || l.type}</td>
+                                    {!dental && <td className="whitespace-nowrap p-2.5">{TYPE_LABELS[l.type] || l.type}</td>}
                                     <td className="max-w-[320px] p-2.5"><p className={openId === l._id ? "whitespace-pre-wrap" : "truncate"}>{l.message}</p></td>
                                     <td className="p-2.5">
                                         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${l.status === "Sent" ? "bg-green-100 text-green-700" : "bg-rose-100 text-rose-700"}`}>{l.status}</span>
@@ -109,7 +111,7 @@ function MessageLogs({ refreshKey }) {
                                 </tr>
                                 {openId === l._id && (l.error || l.gatewayResponse) && (
                                     <tr className="border-b border-stroke bg-gray-2 dark:border-strokedark dark:bg-meta-4">
-                                        <td colSpan={7} className="p-3 text-xs">
+                                        <td colSpan={columns} className="p-3 text-xs">
                                             {l.error && <p className="text-rose-600"><b>Error:</b> {l.error}</p>}
                                             {l.gatewayResponse && <p className="break-all"><b>Gateway reply:</b> {l.gatewayResponse}</p>}
                                         </td>

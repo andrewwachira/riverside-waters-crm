@@ -1,7 +1,6 @@
 import { Inter } from "next/font/google";
 import localFont from "next/font/local";
 import {SessionProvider} from "next-auth/react";
-import { auth } from "@/auth";
 import "@/css/globals.css"
 import { NextSSRPlugin } from "@uploadthing/react/next-ssr-plugin";
 import { extractRouterConfig } from "uploadthing/server";
@@ -41,12 +40,14 @@ export const metadata = {
   description: "Landing page for Riverside waters",
 };
 
-export default async function RootLayout({ children }) {
-  const session = await auth();
+export default function RootLayout({ children }) {
+  // The browser asks for the session itself. Reading it here would make the server build every page again
+  // on every click, and no page could be loaded ahead of one.
   return (
-    <SessionProvider session={session}>
+    <SessionProvider>
       <html lang="en">
-        <body className={satoshi.className}>
+        {/* the dashboard's theme adds a class to body before React starts */}
+        <body className={satoshi.className} suppressHydrationWarning>
         <NextSSRPlugin routerConfig={extractRouterConfig(allFilesRouter)} />
         <Toaster position="bottom-center"/>
         {children}</body>

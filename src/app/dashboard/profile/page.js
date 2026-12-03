@@ -1,5 +1,4 @@
 import React from 'react';
-import DefaultLayout from '@/components/Layouts/DefaultLayout';
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -10,6 +9,8 @@ import db from '@/lib/db';
 import User from '@/lib/db/models/User';
 import Filter from '@/lib/db/models/Filter';
 
+export const dynamic = "force-dynamic"; // reads the database on every visit
+
 async function Profile() {
   const session = await auth();
   await db.connect();
@@ -18,7 +19,7 @@ async function Profile() {
   const me = await User.findOne({email:session?.user?.email});
   console.log(me.image);
   return (
-    <DefaultLayout>
+    <>
         <Breadcrumb pageName={"profile"}/>
         <div className="overflow-hidden rounded-sm border border-stroke bg-white shadow-default dark:border-strokedark dark:bg-boxdark">
           <div className="relative z-20 h-12 ">
@@ -71,7 +72,7 @@ async function Profile() {
             </div>
           </div>
         </div>
-    </DefaultLayout>
+    </>
   )
 }
 

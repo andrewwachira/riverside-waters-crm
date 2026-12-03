@@ -2,6 +2,7 @@
 
 import axios from 'axios';
 import nodemailer from 'nodemailer';
+import EmailLog from "@/lib/db/models/EmailLog";
 import { normalizeKenyanPhone } from './phone';
 
 // The gateway can answer HTTP 200 and still refuse a message (no credit, bad number, ...),
@@ -105,6 +106,9 @@ async function sendSMS(client, message) {
 }
 
 // ---------- Email (SMTP via Nodemailer) ----------
+// Where the office gets its copies
+export const OFFICE_EMAIL = "riversidewaterlimited@gmail.com";
+
 // Works with any SMTP mailbox, configured with environment variables:
 //   SMTP_HOST, SMTP_PORT (465 = SSL, 587 = STARTTLS), SMTP_USER, SMTP_PASS
 //   MAIL_FROM (optional), e.g. "Riverside Water <contact@riversidefilters.co.ke>"
@@ -140,32 +144,51 @@ const htmlToText = (html) => String(html ?? "")
     .replace(/\n\s*\n+/g, "\n\n")
     .trim();
 
+// Logging must never turn a sent email into a reported failure. Returns the entry's id.
+async function logEmail(entry) {
+    try {
+        return (await EmailLog.create(entry))._id;
+    } catch (error) {
+        console.error("Failed to write the email log:", error.message);
+        return null;
+    }
+}
+
 /**
- * Sends an HTML email. Resolves with { status: 200, messageId } or throws an Error
- * with a readable message (callers decide whether a failure matters).
- * @param {string|string[]} email - recipient(s)
- * @param {string} subject
- * @param {string} body - HTML
+ * Sends an HTML email and records it in the email log (Communications > Email log). The caller has
+ * connected to the database. Resolves when the mail server accepted it, or throws an Error with a
+ * readable message (callers decide whether a failure matters).
+ * type:      "Reminders" | "PasswordReset" | "Test"
+ * timeoutMs: give up waiting after this long; the email may still go out, and the log is then corrected
  */
-async function sendEmail(email, subject, body) {
+async function sendEmail(email, subject, body, { type, sentBy, timeoutMs }) {
+    const entry = { to: email, subject, type, sentBy, ...(type === "PasswordReset" ? {} : { html: body }) };
     if (process.env.SMS_DRY_RUN === "1") {
         console.log(`[SMS_DRY_RUN] email to ${email}: ${subject}`);
-        return { dryRun: true };
+        await logEmail({ ...entry, status: "Sent" });
+        return;
     }
+    let timer, sending;
     try {
-        const from = process.env.MAIL_FROM || `Riverside Water <${process.env.SMTP_USER}>`;
-        const info = await getTransporter().sendMail({
-            from,
+        sending = getTransporter().sendMail({
+            from: process.env.MAIL_FROM || `Riverside Water <${process.env.SMTP_USER}>`,
             to: email,
             subject,
             html: body,
             text: htmlToText(body),
         });
-        return { message: "Email sent successfully", status: 200, messageId: info.messageId };
+        await (timeoutMs ? Promise.race([sending, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Object.assign(new Error(`the mail server didn't answer within ${timeoutMs / 1000} seconds`), { late: true })), timeoutMs);
+        })]) : sending);
     } catch (error) {
         console.error("Error sending email:", error.message);
+        const id = await logEmail({ ...entry, status: "Failed", error: error.message });
+        if (error.late) sending.then(() => id && EmailLog.updateOne({ _id: id }, { $set: { status: "Sent" }, $unset: { error: 1 } })).catch(() => {});
         throw new Error(`Email sending failed: ${error.message}`);
+    } finally {
+        clearTimeout(timer);
     }
+    await logEmail({ ...entry, status: "Sent" });
 }
 
-export { sendSMS, sendEmail };
+export { sendSMS, sendEmail, htmlToText };

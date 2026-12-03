@@ -8,6 +8,50 @@
     }
 }
 
+/* The dashboard's sidebar on desktop. On phones it slides over the page at its full width. */
+:root {
+    --sidebar-width: 18.125rem;
+}
+
+@media (min-width: 1024px) {
+    body.sidebar-collapsed {
+        --sidebar-width: 5rem;
+    }
+    .sidebar-collapsed .sidebar-label,
+    .sidebar-collapsed .sidebar-logo {
+        display: none;
+    }
+    .sidebar-collapsed .sidebar-logo-small {
+        display: block;
+    }
+    .sidebar-collapsed .sidebar-top {
+        @apply justify-center px-0;
+    }
+    .sidebar-collapsed .sidebar-nav {
+        @apply px-3;
+    }
+    .sidebar-collapsed .sidebar-item {
+        @apply justify-center px-0;
+    }
+    .sidebar-collapsed .sidebar-arrow {
+        transform: rotate(180deg);
+    }
+}
+
+/* Dark mode: behind the page content, and the browser's own parts (date pickers, lists, scrollbars) */
+body.dark {
+    @apply bg-boxdark-2 text-bodydark;
+    color-scheme: dark;
+}
+
+/* The brand blue is too dim as text on dark backgrounds: a lighter tint of it there.
+   :where keeps this weaker than a dark: class on the element itself. */
+:where(body.dark) .text-primary,
+:where(body.dark) .hover\:text-primary:hover,
+:where(body.dark) .group:hover .group-hover\:text-primary {
+    color: #93a3ff;
+}
+
 @layer components {
 }
 

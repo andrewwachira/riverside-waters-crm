@@ -1,14 +1,17 @@
-import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import React from 'react'
 import AdminActivity from '@/lib/db/models/AdminActivity';
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
 import { auth } from '@/auth';
+import db from '@/lib/db';
+
+export const dynamic = "force-dynamic"; // reads the database on every visit
 
 async function ActivityLog() {
     const user  = await auth();
+    await db.connect();
     const activities = await AdminActivity.find({"activity.admin":user.user.name});
     return (
-        <DefaultLayout>
+        <>
             <Breadcrumb pageName="Activity Log" />    
             <div className="rounded-sm border border-stroke bg-white px-5 pb-2.5 pt-6 shadow-default dark:border-strokedark dark:bg-boxdark sm:px-7.5 xl:pb-1">
 
@@ -56,7 +59,7 @@ async function ActivityLog() {
             }
         </div>
         <div className='h-[50vh]'></div>
-        </DefaultLayout>
+        </>
   )
 }
 

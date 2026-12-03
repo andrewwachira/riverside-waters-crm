@@ -1,6 +1,5 @@
 "use client"
 import {useEffect,useState} from 'react';
-import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import { getClients2,getClients3,searchClient,getClientsWithoutFilters} from '@/actions/server';
 import ClientList from '@/components/Pagination/ClientListPagination';
 import FilterByYear from '@/components/Layouts/FilterByYear';
@@ -104,7 +103,7 @@ function Clients() {
   const header = fadeUp(0), toolbar = fadeUp(1), body = fadeUp(2);
 
   return (
-    <DefaultLayout>
+    <>
       <div className="mx-auto max-w-screen-2xl space-y-5">
 
         {/* Header */}
@@ -196,7 +195,7 @@ function Clients() {
         </section>
       </div>
       <div className='h-[10vh]'></div>
-    </DefaultLayout>
+    </>
   )
 }
 

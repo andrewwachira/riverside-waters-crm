@@ -1,5 +1,4 @@
 "use client";
-import DefaultLayout from '@/components/Layouts/DefaultLayout';
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -13,7 +12,7 @@ import Toggle from '@/components/Settings/Toggle';
 import SystemTypes from '@/components/Settings/SystemTypes';
 import VisitTeam from '@/components/Settings/VisitTeam';
 import GoogleCalendar from '@/components/Settings/GoogleCalendar';
-import useColorMode from '@/hooks/useColorMode';
+import { theme } from '@/hooks/browserSetting';
 
 const fetchJson = async (key) => {
   const res = await fetch(key);
@@ -26,7 +25,7 @@ function Settings() {
   const { mutate } = useSWRConfig();
   const { data: settings, error: settingsError, isLoading: settingsLoading } = useSWR(SETTINGS, fetchJson, { revalidateOnFocus: false });
   const { data: me } = useSWR("/api/userInfo", fetchJson);
-  const [colorMode, setColorMode] = useColorMode();
+  const [colorMode, setColorMode] = theme.useSetting();
   // The theme is saved in this browser only, so its switch is drawn after the page loads
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -91,7 +90,7 @@ function Settings() {
     : `${admins.length} of ${plural(slots, "slot")} in use`;
 
   return (
-    <DefaultLayout>
+    <>
       <Breadcrumb pageName="Settings" />
       <ConfirmDialog
         open={!!pendingDelete}
@@ -211,7 +210,7 @@ function Settings() {
           </div>
         </Panel>
       </div>
-    </DefaultLayout>
+    </>
   );
 }
 

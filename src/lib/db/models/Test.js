@@ -10,6 +10,7 @@ const testSchema = new mongoose.Schema(
                 florideTest: {
                     raw : {type:Number},
                     treated : {type:Number},
+                    treatedNotDetected : {type:Boolean}, // the laboratory's "ND": treated is then saved as 0
                     file : {type:String},
                     date: {type: Date}
                 },

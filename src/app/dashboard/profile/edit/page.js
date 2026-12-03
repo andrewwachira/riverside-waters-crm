@@ -1,5 +1,4 @@
 "use client";
-import DefaultLayout from '@/components/Layouts/DefaultLayout';
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb';
 import Image from 'next/image';
 import { useForm } from 'react-hook-form';
@@ -66,7 +65,7 @@ function EditProfile() {
     }
   }
   return (
-    <DefaultLayout>
+    <>
       <div className="mx-auto max-w-270">
         <Breadcrumb pageName={'profile'} additonalRoute={'edit'} />
         
@@ -205,7 +204,7 @@ function EditProfile() {
           </div>
         </div>
       </div>
-    </DefaultLayout>
+    </>
   )
 }
 

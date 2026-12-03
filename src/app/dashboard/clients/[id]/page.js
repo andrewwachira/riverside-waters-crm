@@ -1,4 +1,3 @@
-import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
 import db from '@/lib/db';
 import Client from '@/lib/db/models/Client';
@@ -7,7 +6,7 @@ import Test from '@/lib/db/models/Test';
 import PurificationSystem from '@/lib/db/models/PurificationSystem';
 import '@/lib/db/models/SystemType';
 import Link from 'next/link';
-import dynamic from 'next/dynamic';
+import lazy from 'next/dynamic';
 import mongoose from 'mongoose';
 import { buildReminderRows } from '@/lib/queue/reminders';
 import { sortRounds, latestRoundOf } from '@/lib/utils/filterRounds';
@@ -19,7 +18,9 @@ import { formatKey } from '@/lib/utils/schedule';
 import { VisitStatus } from '@/components/Scheduler/VisitCard';
 import SystemStatusButton from '@/components/PurificationSystems/SystemStatusButton';
 import { Icon, Panel, ButtonLink, ActionLink, TONES, fadeUp, initials } from '@/components/ui';
-const ChangeHistoryTab = dynamic(() => import('@/components/ChangeHistoryTab'), {
+export const dynamic = "force-dynamic"; // reads the database on every visit
+
+const ChangeHistoryTab = lazy(() => import('@/components/ChangeHistoryTab'), {
   ssr: false // Prevent server-side rendering for client components
 })
 
@@ -113,14 +114,14 @@ async function ClientPage({ params, searchParams }) {
   }
   if (!client) {
     return (
-      <DefaultLayout>
+      <>
         <div className="mx-auto mt-10 flex max-w-md flex-col items-center rounded-2xl border border-stroke bg-white p-10 text-center shadow-default dark:border-strokedark dark:bg-boxdark">
           <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-rose-600 dark:bg-rose-500/15"><Icon name="user" /></span>
           <h1 className="text-lg font-semibold text-black dark:text-white">Client not found</h1>
           <p className="mt-1 text-sm">The link may be wrong, or the client may have been deleted.</p>
           <div className="mt-5"><ButtonLink href="/dashboard/clients" icon="users">Back to clients</ButtonLink></div>
         </div>
-      </DefaultLayout>
+      </>
     )
   }
 
@@ -166,7 +167,7 @@ async function ClientPage({ params, searchParams }) {
 
   const hero = fadeUp(0);
   return (
-    <DefaultLayout>
+    <>
       <Breadcrumb pageName="clients" additonalRoute={client.firstName}/>
       <div className="mx-auto max-w-screen-2xl space-y-6">
 
@@ -354,15 +355,15 @@ async function ClientPage({ params, searchParams }) {
                   </div>
                   <div className="rounded-xl bg-gray-2 p-4 dark:bg-meta-4">
                     <p className="text-xs uppercase tracking-wide text-body dark:text-bodydark">Fluoride - treated</p>
-                    <p className="mt-1 text-2xl font-bold text-black dark:text-white">{fluoride.treated ?? '-'}<span className="ml-1 text-sm font-normal">mg/L</span></p>
+                    <p className="mt-1 text-2xl font-bold text-black dark:text-white">{fluoride.treatedNotDetected ? <span className="text-lg">Not detected</span> : <>{fluoride.treated ?? '-'}<span className="ml-1 text-sm font-normal">mg/L</span></>}</p>
                   </div>
                   <div className={`rounded-xl p-4 ${reduction !== null && reduction >= 0 ? TONES.good.chip : 'bg-gray-2 dark:bg-meta-4'}`}>
                     <p className="text-xs uppercase tracking-wide opacity-80">Reduction</p>
-                    <p className="mt-1 text-2xl font-bold">{reduction !== null ? `${reduction}%` : '-'}</p>
+                    <p className="mt-1 text-2xl font-bold">{reduction !== null ? `${fluoride.treatedNotDetected ? 'About ' : ''}${reduction}%` : '-'}</p>
                   </div>
                   <div className="rounded-xl bg-gray-2 p-4 dark:bg-meta-4">
                     <p className="text-xs uppercase tracking-wide text-body dark:text-bodydark">Tested on</p>
-                    <p className="mt-1 text-sm font-semibold text-black dark:text-white">{fmt(fluoride.date)}</p>
+                    <p className="mt-1 text-sm font-semibold text-black dark:text-white">{fluoride.date ? fmt(fluoride.date) : 'After installation, date not recorded'}</p>
                     <div className="mt-1"><FileLink href={fluoride.file} /></div>
                   </div>
                 </div>
@@ -419,7 +420,7 @@ async function ClientPage({ params, searchParams }) {
         </Panel>
       </div>
       <div className="h-[10vh]"></div>
-    </DefaultLayout>
+    </>
   )
 }
 

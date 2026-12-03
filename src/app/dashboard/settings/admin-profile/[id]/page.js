@@ -1,11 +1,12 @@
 import React from 'react'
-import DefaultLayout from '@/components/Layouts/DefaultLayout';
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb';
 import Image from "next/image";
 import db from '@/lib/db';
 import User from '@/lib/db/models/User';
 import bg1 from "../../../../../../public/images/pattern2.png"
 import avatar from "../../../../../../public/images/avatar.png"
+
+export const dynamic = "force-dynamic"; // reads the database on every visit
 
 async function AdminProfile({params}) {
   const id = params.id;
@@ -14,7 +15,7 @@ async function AdminProfile({params}) {
   await db.disconnect();
 
   return (
-    <DefaultLayout>
+    <>
         <Breadcrumb pageName={"settings"} additonalRoute={"admin-profile"}/>
         <div className="overflow-hidden rounded-sm border border-stroke bg-white shadow-default dark:border-strokedark dark:bg-boxdark">
           <div className="relative z-20 h-12 ">
@@ -62,7 +63,7 @@ async function AdminProfile({params}) {
             </div>
           </div>
         </div>
-    </DefaultLayout>
+    </>
   )
 }
 

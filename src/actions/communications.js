@@ -9,6 +9,7 @@ import MessageLog from "@/lib/db/models/MessageLog";
 import MessageTemplate from "@/lib/db/models/MessageTemplate";
 import AdminActivity from "@/lib/db/models/AdminActivity";
 import { sendAndLog } from "@/lib/utils/messaging";
+import { normalizeKenyanPhone } from "@/lib/utils/phone";
 import { DEFAULT_REMINDER_TEMPLATE, MAX_MESSAGE_LENGTH, SYSTEM_TEMPLATES, isSystemTemplateKey } from "@/lib/utils/messageTemplates";
 
 const NOT_SIGNED_IN = { status: 401, error: "This operation is only possible if you are logged in as an admin" };
@@ -64,16 +65,47 @@ export const sendClientMessages = async ({ clientIds, message }) => {
     }
 };
 
+/**
+ * Sends one Riverside Dental text to a phone number and logs it. Patients are not clients in this app;
+ * the optional name is only kept in the log.
+ */
+export const sendDentalMessage = async ({ phoneNumber, name, message } = {}) => {
+    try {
+        const admin = await signedInAdmin();
+        if (!admin) return NOT_SIGNED_IN;
+        const phone = normalizeKenyanPhone(phoneNumber);
+        if (!phone) return { status: 422, error: "Enter a valid Kenyan mobile number, e.g. 0712 345 678." };
+        const text = String(message ?? "").trim();
+        if (!text) return { status: 422, error: "Write a message first." };
+        if (text.length > MAX_MESSAGE_LENGTH) return { status: 422, error: `The message is too long (maximum ${MAX_MESSAGE_LENGTH} characters).` };
+
+        await db.connect();
+        const outcome = await sendAndLog({
+            recipients: [{ firstName: String(name ?? "").trim().slice(0, 80), phoneNumber: phone }],
+            message: text,
+            type: "Manual",
+            organisation: "rsd",
+            sentBy: { adminId: admin._id, name: admin.name },
+        });
+        if (!outcome.sent) return { status: 502, error: outcome.results[0]?.error || "The SMS gateway refused the message." };
+        await logActivity(admin, "SEND SMS", `Sent a Riverside Dental SMS to ${phone}`);
+        return { status: 200 };
+    } catch (error) {
+        return { status: 500, error: error.message };
+    }
+};
+
 // ---------- logs ----------
 
-/** One page of the message log, newest first, with optional search and filters. */
-export const getMessageLogs = async ({ page = 1, limit = 25, search = "", type = "", status = "", clientId = "" } = {}) => {
+/** One page of an organisation's message log, newest first, with optional search and filters. */
+export const getMessageLogs = async ({ page = 1, limit = 25, search = "", type = "", status = "", clientId = "", organisation: org = "rsw" } = {}) => {
     try {
         if (!(await signedInAdmin())) return { ...NOT_SIGNED_IN, logs: [], total: 0 };
         const perPage = Math.min(Math.max(parseInt(limit, 10) || 25, 1), 100);
         const pageNum = Math.max(parseInt(page, 10) || 1, 1);
 
-        const query = { organisation: "rsw" };
+        const organisation = org === "rsd" ? "rsd" : "rsw";
+        const query = { organisation };
         if (["Manual", "Reminder", "PastDue", "Visit", "Retry"].includes(type)) query.type = type;
         if (["Sent", "Failed"].includes(status)) query.status = status;
         if (isId(clientId)) query.clientId = clientId;
@@ -90,8 +122,8 @@ export const getMessageLogs = async ({ page = 1, limit = 25, search = "", type =
         const [total, logs, sentCount, failedCount] = await Promise.all([
             MessageLog.countDocuments(query),
             MessageLog.find(query).sort({ createdAt: -1, _id: -1 }).skip((pageNum - 1) * perPage).limit(perPage).lean(),
-            MessageLog.countDocuments({ organisation: "rsw", status: "Sent" }),
-            MessageLog.countDocuments({ organisation: "rsw", status: "Failed" }),
+            MessageLog.countDocuments({ organisation, status: "Sent" }),
+            MessageLog.countDocuments({ organisation, status: "Failed" }),
         ]);
 
         return {

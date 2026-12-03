@@ -1,12 +1,11 @@
-import { Suspense } from "react";
-import Loading from "./loading";
+import DashboardFrame from "@/components/Layouts/DashboardFrame";
+import DisplaySettings from "@/components/Layouts/DisplaySettings";
 
-export default function DashboardLayout({
-    children, // will be a page or nested layout
-  }) {
-    return (
-      <Suspense fallback={<Loading/>}>
-        {children}
-      </Suspense>
-    )
-  }
+export default function DashboardLayout({ children }) {
+  return (
+    <>
+      <DisplaySettings />
+      <DashboardFrame>{children}</DashboardFrame>
+    </>
+  );
+}

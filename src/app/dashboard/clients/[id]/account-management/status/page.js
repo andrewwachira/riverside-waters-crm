@@ -1,6 +1,5 @@
 "use client"
 import React, { useState } from 'react'
-import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
 import { useSearchParams,useParams } from 'next/navigation'
 import Warning2 from '@/components/Modals/Warning2'
@@ -39,7 +38,7 @@ function Page() {
     }
 
     return (
-        <DefaultLayout>
+        <>
             <Breadcrumb pageName="clients" additonalRoute=".../ Change account Status"/>
             <div>
                 {   modalOpen ? 
@@ -63,7 +62,7 @@ function Page() {
                     
                 }
             </div>
-        </DefaultLayout>
+        </>
   )
 }
 

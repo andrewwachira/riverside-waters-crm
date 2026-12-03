@@ -9,6 +9,9 @@ const Header = props => {
         <div className="flex items-center gap-2 sm:gap-4 lg:hidden">
           {/* <!-- Hamburger Toggle BTN --> */}
           <button
+            type="button"
+            aria-label={props.sidebarOpen ? "Close the menu" : "Open the menu"}
+            aria-expanded={props.sidebarOpen}
             aria-controls="sidebar"
             onClick={e => {
               e.stopPropagation()

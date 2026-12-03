@@ -1,6 +1,5 @@
 "use client"
 import React, { useEffect,useState } from 'react'
-import DefaultLayout from '@/components/Layouts/DefaultLayout'
 import Breadcrumb from '@/components/Breadcrumbs/Breadcrumb'
 import { getFilterData,editFilterData } from '@/actions/server';
 import Error from '@/components/Modals/Error';
@@ -132,7 +131,7 @@ function EditFilterInfo({params, searchParams}) {
   }
 
   return (
-    <DefaultLayout>
+    <>
         <Breadcrumb pageName="clients" additonalRoute="edit-filter-info" />
         {updateError && <Error onRequestClose={onErrRequestClose} message={error}/>}
         {updateSuccess && <Success onRequestClose={onSuccRequestClose} message={successMessage}/>}
@@ -170,7 +169,7 @@ function EditFilterInfo({params, searchParams}) {
             </form>
         </div>
         <div className='h-[50vh]'></div>
-    </DefaultLayout>
+    </>
   )
 }
 

@@ -124,7 +124,7 @@ export async function processQueue({ budgetMs }) {
     return {
         processed: processedCount,
         stillPending,
-        remindersSent: adminNotes.length,
+        remindersSent: adminNotes.filter((n) => !n.error).length,
         adminEmailed,
         smsAllowedNow: smsAllowed,
         executionTime: `${Date.now() - startTime}ms`
@@ -191,10 +191,10 @@ async function processReminderTask(task, kind, adminNotes) {
         throw new Error(`Filter not found: ${task.filterId}`);
     }
     const result = await sendFilterReminder({ filter, kind });
+    if (result.adminNote) adminNotes.push(result.adminNote);
     if (result.failed) {
         throw new Error(`Failed to send SMS: ${result.error}`);
     }
-    if (result.adminNote) adminNotes.push(result.adminNote);
     return result;
 }
 

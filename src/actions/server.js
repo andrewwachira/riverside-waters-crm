@@ -151,7 +151,8 @@ export const sendResetLink = async (email) => {
             `<p>Hello ${escapeHtml(user.name)},</p>
              <p>We received a request to reset the password for your Riverside Water admin account.</p>
              <p><a href="${link}">Reset your password</a></p>
-             <p>This link expires in 30 minutes and can only be used once. If you didn't ask for this, you can ignore this email and your password will stay the same.</p>`
+             <p>This link expires in 30 minutes and can only be used once. If you didn't ask for this, you can ignore this email and your password will stay the same.</p>`,
+            { type: "PasswordReset" }
         );
         return {status:200, message:RESET_LINK_REPLY};
     }catch(error){
@@ -688,6 +689,10 @@ export const saveTestInfo = async (florideTest, otherTests, clientID, systemId) 
         // The water of one purification system is tested
         const {system, systems, error} = await resolveClientSystem(clientID, systemId);
         if(error) return {status:422, message:error};
+        // "ND" is how the laboratory writes "not detected"
+        if(/^\s*nd\s*$/i.test(florideTest?.treated)){
+            florideTest = {...florideTest, treated:0, treatedNotDetected:true};
+        }
         const testInfo =  new Test({
             clientId : clientID,
             systemId : system._id,

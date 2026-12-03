@@ -5,14 +5,12 @@ import { useForm } from 'react-hook-form';
 import {getClients, saveTestInfo } from '@/actions/server';
 import { getClientSystems } from '@/actions/purificationSystems';
 import SystemPicker from '../PurificationSystems/SystemPicker';
-import useColorMode from '@/hooks/useColorMode';
 import { UploadButton } from '@/lib/utils/uploadthing';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
 import useFormLink from '@/hooks/useFormLink';
 
 function TestForm() {
-    const [colorMode] = useColorMode(); // Removed unused setter
     const {register:register3, handleSubmit:handleSubmit3, formState:{errors:errors3}, setValue} = useForm();
     const [testFormOpen, setTestFormOpen] = useState(false);
     const [testClient, setTestClient] = useState(""); // client chosen in the picker
@@ -327,7 +325,7 @@ function TestForm() {
                             <div className="mb-4.5 w-full">
                                 <label className="mb-3 block text-sm font-medium text-black dark:text-white">Treated Fluoride Test</label>
                                 <input 
-                                    placeholder="Enter Treated Fluoride results" 
+                                    placeholder="Enter Treated Fluoride results, or ND if not detected" 
                                     {...register3("treatedFT")} 
                                     className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" 
                                     type="text"
