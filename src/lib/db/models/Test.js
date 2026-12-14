@@ -11,7 +11,9 @@ const testSchema = new mongoose.Schema(
                     raw : {type:Number},
                     treated : {type:Number},
                     treatedNotDetected : {type:Boolean}, // the laboratory's "ND": treated is then saved as 0
-                    file : {type:String},
+                    rawFile : {type:String},     // the laboratory's document for each reading
+                    treatedFile : {type:String},
+                    file : {type:String},        // older tests: one document for both readings
                     date: {type: Date}
                 },
                 otherTest: [

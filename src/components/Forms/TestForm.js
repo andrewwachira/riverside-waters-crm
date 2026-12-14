@@ -1,5 +1,5 @@
 "use client";
-import {useState, useEffect} from 'react';
+import {useState, useEffect, useRef} from 'react';
 import DatePicker from '../FormElements/DatePicker/DatePicker';
 import { useForm } from 'react-hook-form';
 import {getClients, saveTestInfo } from '@/actions/server';
@@ -8,6 +8,7 @@ import SystemPicker from '../PurificationSystems/SystemPicker';
 import { UploadButton } from '@/lib/utils/uploadthing';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
+import ResultFile from './ResultFile';
 import useFormLink from '@/hooks/useFormLink';
 
 function TestForm() {
@@ -45,7 +46,9 @@ function TestForm() {
     const [clients, setClients] = useState([]);
     const [clientsLoading, setClientsLoading] = useState(false);
     const [dateErrors, setDateErrors] = useState({}); // Track date errors by ID
-    const [fTFile, setFTFile] = useState(null);
+    const [fluorideFiles, setFluorideFiles] = useState({ raw: null, treated: null });
+    const saving = useRef(false); // a second click on Save must not record the test twice
+    const [uploads, setUploads] = useState(0); // files still on their way: saving now would lose them
     const [fTDate, setFTDate] = useState(null);
     const [testData, setTestData] = useState({
         testNames: {},
@@ -65,7 +68,10 @@ function TestForm() {
                 if (Array.isArray(clients)) {
                     setClients(clients);
                     const linked = link.current && clients.find((c) => c._id === link.current.client);
-                    if (linked) setTestClient(linked);
+                    if (linked) {
+                        setTestClient(linked);
+                        setValue("testClient", linked._id, { shouldValidate: true }); // the field the form checks and saves
+                    }
                 } else {
                     setClients([]);
                     toast.error(clients?.message || clients?.error || "Failed to load clients", { id: "clients-load-error" });
@@ -78,7 +84,7 @@ function TestForm() {
             }
         }
         fetchClients();
-    }, [testFormOpen, link]);
+    }, [testFormOpen, link, setValue]);
 
     const addRow = () => {
         const id = nextId;
@@ -210,7 +216,7 @@ function TestForm() {
         let isValid = true;
         
         // Check fluoride test date if any fluoride data exists
-        const hasFluorideData = register3("rawFT")?.value || register3("treatedFT")?.value || fTFile;
+        const hasFluorideData = register3("rawFT")?.value || register3("treatedFT")?.value || fluorideFiles.raw || fluorideFiles.treated;
         if (hasFluorideData && !fTDate) {
             toast.error("Fluoride test date is required");
             isValid = false;
@@ -230,6 +236,11 @@ function TestForm() {
     };
 
     const handleTestForm = async (formData) => {
+        if (saving.current) return;
+        if (uploads > 0) {
+            toast.error("A file is still uploading. Wait for it to finish, then save.");
+            return;
+        }
         if (!validateForm()) {
             return;
         }
@@ -251,19 +262,23 @@ function TestForm() {
             const fluorideTest = {
                 raw: formData.rawFT || '',
                 treated: formData.treatedFT || '',
-                file: fTFile,
+                rawFile: fluorideFiles.raw,
+                treatedFile: fluorideFiles.treated,
                 date: fTDate
             };
     
+            saving.current = true;
             const res = await saveTestInfo(fluorideTest, groupedTests, formData.testClient, systemId);
             
             if (res.status === 201) {
                 toast.success(res.message);
-                setTimeout(() => window.location.reload(), 3000);
+                setTimeout(() => window.location.reload(), 3000); // stays "saving" until then
             } else {
+                saving.current = false;
                 toast.error(res.message);
             }
         } catch (error) {
+            saving.current = false;
             console.error("Error saving test info:", error);
             toast.error("Failed to save test information");
         }
@@ -313,42 +328,30 @@ function TestForm() {
                                 />
                                 {!fTDate && register3("rawFT")?.value && <div className="text-rose-500">Fluoride test date is required</div>}
                             </div>
-                            <div className="mb-4.5 w-full">
-                                <label className="mb-3 block text-sm font-medium text-black dark:text-white">Raw Fluoride Test</label>
-                                <input 
-                                    placeholder="Enter Raw Fluoride results" 
-                                    {...register3("rawFT")} 
-                                    className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" 
+                        </div>
+                        {/* The laboratory gives the raw and the treated water their own results, each with its document */}
+                        <div className="mb-6 grid gap-6 xl:grid-cols-2">
+                            <div className="w-full">
+                                <label htmlFor="rawFT" className="mb-3 block text-sm font-medium text-black dark:text-white">Raw Fluoride Test</label>
+                                <input
+                                    id="rawFT"
+                                    placeholder="Enter Raw Fluoride results"
+                                    {...register3("rawFT")}
+                                    className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary"
                                     type="text"
                                 />
+                                <ResultFile name="raw" file={fluorideFiles.raw} onFile={(url) => setFluorideFiles((f) => ({...f, raw: url}))} onBusy={(busy) => setUploads((n) => n + (busy ? 1 : -1))} />
                             </div>
-                            <div className="mb-4.5 w-full">
-                                <label className="mb-3 block text-sm font-medium text-black dark:text-white">Treated Fluoride Test</label>
-                                <input 
-                                    placeholder="Enter Treated Fluoride results, or ND if not detected" 
-                                    {...register3("treatedFT")} 
-                                    className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary" 
+                            <div className="w-full">
+                                <label htmlFor="treatedFT" className="mb-3 block text-sm font-medium text-black dark:text-white">Treated Fluoride Test</label>
+                                <input
+                                    id="treatedFT"
+                                    placeholder="Enter Treated Fluoride results, or ND if not detected"
+                                    {...register3("treatedFT")}
+                                    className="w-full rounded border-[1.5px] border-stroke bg-transparent px-5 py-3 text-black outline-none transition focus:border-primary active:border-primary disabled:cursor-default disabled:bg-whiter dark:border-form-strokedark dark:bg-form-input dark:text-white dark:focus:border-primary"
                                     type="text"
                                 />
-                            </div>
-                            <div className="mb-4.5 w-full relative">
-                                <label className="mb-3 block text-sm font-medium text-black dark:text-white">Upload Fluoride Test Results</label>
-                                <UploadButton 
-                                    className="block ut-allowed-content:float-right w-full border-[1.5px] border-stroke bg-transparent rounded p-1.5 text-sm text-slate-500 ut-button:mr-4 ut-button:py-2 ut-button:px-4 ut-button:rounded-full ut-button:border-0 ut-button:text-sm ut-button:font-semibold ut-button:bg-violet-50 ut-button:text-violet-700 hover:ut-button:bg-violet-100 dark:border-form-strokedark" 
-                                    endpoint="imageUploader" 
-                                    onClientUploadComplete={(res) => {
-                                        setFTFile(res[0].url);
-                                        toast.success("Upload Completed");
-                                    }}
-                                    onUploadError={(error) => {
-                                        toast.error(`Upload Error: ${error.message}`);
-                                    }}
-                                /> 
-                                <span className={`absolute top-0 right-0 ${fTFile ? "block" : "hidden"}`}>
-                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="#008000" className="size-6">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" />
-                                    </svg>
-                                </span>                           
+                                <ResultFile name="treated" file={fluorideFiles.treated} onFile={(url) => setFluorideFiles((f) => ({...f, treated: url}))} onBusy={(busy) => setUploads((n) => n + (busy ? 1 : -1))} />
                             </div>
                         </div>
                         <div className='heading-separator'>Other Tests</div>

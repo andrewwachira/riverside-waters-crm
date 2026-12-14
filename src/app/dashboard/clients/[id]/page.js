@@ -163,6 +163,8 @@ async function ClientPage({ params, searchParams }) {
     : [];
   const totalOverdue = view.reduce((n, s) => n + s.overdue, 0);
   const onsite = selected && resolveOnsiteContact(selected.onsiteContact, client);
+  // Opens Form 2 or 3 with this client and the system shown here already chosen (see hooks/useFormLink)
+  const formFor = (form) => `/dashboard/forms?form=${form}&client=${id}${selected ? `&system=${selected.sid}` : ''}`;
   const forSystem = many && selected ? ` · ${selected.label}` : '';
 
   const hero = fadeUp(0);
@@ -277,7 +279,7 @@ async function ClientPage({ params, searchParams }) {
             subtitle={latestRound ? `Current round: ${latestRound.changeCycle === 'Installation' ? 'Installation' : `Filter change ${latestRound.changeCycleIndex}`} - ${latestRound.changedOn ? `changed ${fmt(latestRound.changedOn)}` : `saved ${fmt(latestRound.createdAt)}`}${forSystem}` : `No filter information has been recorded yet${forSystem}`}
             action={latestRound
               ? <ActionLink href={`/dashboard/clients/${id}/edit-filter-info?system=${selected?.sid ?? ''}`} icon="pencil">Edit dates</ActionLink>
-              : <ActionLink href="/dashboard/forms" icon="plus">Add filter info</ActionLink>}>
+              : <ActionLink href={formFor('filters')} icon="plus">Add filter info</ActionLink>}>
             {latestRound ? (
               <>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -344,7 +346,7 @@ async function ClientPage({ params, searchParams }) {
         {/* Tests */}
         <Panel index={6} icon="beaker" title="Water tests"
           subtitle={latestTest ? `Latest results, recorded ${fmt(latestTest.createdAt)}${forSystem}` : `No test results recorded yet${forSystem}`}
-          action={<ActionLink href="/dashboard/forms" icon="plus">Add results</ActionLink>}>
+          action={<ActionLink href={formFor('tests')} icon="plus">Add results</ActionLink>}>
           {latestTest ? (
             <div className="space-y-6">
               {fluoride && (
@@ -352,10 +354,12 @@ async function ClientPage({ params, searchParams }) {
                   <div className="rounded-xl bg-gray-2 p-4 dark:bg-meta-4">
                     <p className="text-xs uppercase tracking-wide text-body dark:text-bodydark">Fluoride - raw</p>
                     <p className="mt-1 text-2xl font-bold text-black dark:text-white">{fluoride.raw ?? '-'}<span className="ml-1 text-sm font-normal">mg/L</span></p>
+                    {!fluoride.file && <div className="mt-1"><FileLink href={fluoride.rawFile} /></div>}
                   </div>
                   <div className="rounded-xl bg-gray-2 p-4 dark:bg-meta-4">
                     <p className="text-xs uppercase tracking-wide text-body dark:text-bodydark">Fluoride - treated</p>
                     <p className="mt-1 text-2xl font-bold text-black dark:text-white">{fluoride.treatedNotDetected ? <span className="text-lg">Not detected</span> : <>{fluoride.treated ?? '-'}<span className="ml-1 text-sm font-normal">mg/L</span></>}</p>
+                    {!fluoride.file && <div className="mt-1"><FileLink href={fluoride.treatedFile} /></div>}
                   </div>
                   <div className={`rounded-xl p-4 ${reduction !== null && reduction >= 0 ? TONES.good.chip : 'bg-gray-2 dark:bg-meta-4'}`}>
                     <p className="text-xs uppercase tracking-wide opacity-80">Reduction</p>
@@ -364,7 +368,7 @@ async function ClientPage({ params, searchParams }) {
                   <div className="rounded-xl bg-gray-2 p-4 dark:bg-meta-4">
                     <p className="text-xs uppercase tracking-wide text-body dark:text-bodydark">Tested on</p>
                     <p className="mt-1 text-sm font-semibold text-black dark:text-white">{fluoride.date ? fmt(fluoride.date) : 'After installation, date not recorded'}</p>
-                    <div className="mt-1"><FileLink href={fluoride.file} /></div>
+                    {fluoride.file && <div className="mt-1"><FileLink href={fluoride.file} /></div>}
                   </div>
                 </div>
               )}
