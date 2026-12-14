@@ -6,7 +6,7 @@
 //   node --env-file=.env.local scripts/db/bulk-fluoride.cjs <database> --apply [--live]   enter it (--live for the live database)
 //   node --env-file=.env.local scripts/db/bulk-fluoride.cjs <database> --undo <log> [--live]
 //
-// Reads exports/migration/fluoride-sheet.json: [{ row, recordId, uniqueId, installed, name, phone, before, after }]
+// Reads exports/migration/fluoride-sheet.json: [{ row, recordId, uniqueId, installed, name, phone, phone2, before, after }]
 // A system that already has a fluoride test is skipped, so a run can be repeated. Back up before a live run.
 const fs = require("fs");
 const path = require("path");
@@ -63,8 +63,11 @@ const reading = (s) => {
         // The record id of the sheet, the Unique ID kept on the system, or the phone number; the name must agree too
         const byId = clients.filter((c) => String(c._id) === r.recordId);
         const phone = last9(r.phone);
-        const owners = byId.length ? byId : clients.filter((c) => phone && [c.phoneNumber, c.contactPerson?.phoneNumber].some((p) => last9(p) === phone)
+        const byPhone = clients.filter((c) => phone && [c.phoneNumber, c.contactPerson?.phoneNumber].some((p) => last9(p) === phone)
             || systems.some((s) => String(s.clientId) === String(c._id) && last9(s.onsiteContact?.phoneNumber) === phone && phone));
+        // The second contact's number can be a relative who is a client too, so the name has to agree as well
+        const bySecond = clients.filter((c) => last9(r.phone2) && last9(c.phoneNumber) === last9(r.phone2) && normName(`${c.firstName} ${c.lastName}`).includes(normName(r.name)));
+        const owners = byId.length ? byId : byPhone.length ? byPhone : bySecond;
         const bySystem = systems.filter((s) => s.sheetRef && String(s.sheetRef) === String(r.uniqueId));
         const pool = owners.length ? systems.filter((s) => owners.some((c) => String(c._id) === String(s.clientId))) : bySystem;
         if (!pool.length) { problem("no client with this record id or phone number in the app"); continue; }

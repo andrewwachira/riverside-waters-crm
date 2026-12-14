@@ -6,6 +6,7 @@ import Notification from '@/lib/db/models/Notification';
 import ProcessingQueue from '@/lib/db/models/ProcessingQueue';
 import { processQueue } from '@/lib/queue/processQueue';
 import { PAST_DUE_AFTER_DAYS, PAST_DUE_LAST_DAY } from '@/lib/queue/reminders';
+import { syncCalendar } from '@/lib/calendar/sync';
 
 // Force this route to be dynamically rendered at runtime (fixes the build error)
 export const dynamic = 'force-dynamic';
@@ -13,11 +14,15 @@ export const dynamic = 'force-dynamic';
 // the rest is used to process the queue in the same run.
 export const maxDuration = 60;
 const RUN_BUDGET_MS = 42000; // leaves time for a last SMS (12s at most) and the summary email (5s at most)
+// Afterwards the Google calendar is updated with the time left, so due dates reach it at least once a day
+// even if the hourly job (cron-job.org) stops. One call to Google takes 8s at most.
+const CALENDAR_UNTIL_MS = 50000, CALENDAR_MIN_MS = 5000;
 
 /**
  * Main handler for the daily Vercel cron job (08:00 in Kenya):
  * 1. finds the work to be done (status updates, reminders due in a month, retries) and queues it
- * 2. processes the queue straight away, so reminders go out in this same run.
+ * 2. processes the queue straight away, so reminders go out in this same run
+ * 3. updates the Google calendar with the time left.
  * Anything not finished stays queued for the next run (or for /api/queue-processor).
  */
 export async function GET(req) {
@@ -168,6 +173,9 @@ export async function GET(req) {
         // with whatever time is left; leftovers wait for the next run.
         const processing = await processQueue({ budgetMs: Math.max(RUN_BUDGET_MS - queuedIn, 0) });
 
+        const calendarMs = CALENDAR_UNTIL_MS - (Date.now() - startTime);
+        const calendar = calendarMs >= CALENDAR_MIN_MS ? await syncCalendar({ budgetMs: calendarMs }) : { skipped: true };
+
         const elapsed = Date.now() - startTime;
         console.log(`Cron job completed in ${elapsed}ms (processed ${processing.processed}, ${processing.stillPending} still pending)`);
 
@@ -184,7 +192,8 @@ export async function GET(req) {
                 queueTime: `${queuedIn}ms`,
                 executionTime: `${elapsed}ms`
             },
-            processing
+            processing,
+            calendar
         }, { status: 200 });
 
     } catch (error) {

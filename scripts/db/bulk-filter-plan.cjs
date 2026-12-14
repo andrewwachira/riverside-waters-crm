@@ -189,7 +189,8 @@ function buildRounds(installDate, steps, today) {
 async function main(target) {
     const sheet = JSON.parse(fs.readFileSync(SHEET, "utf8"));
     const ciByRow = new Map(sheet.clientInformation.map((r) => [r[0], r]));
-    const rows = sheet.filterChanges.filter((r) => String(r[1] || "").trim() || String(r[2] || "").trim());
+    // The name is looked up by Unique ID, so a row without one looks empty: its record id in Client Information counts too
+    const rows = sheet.filterChanges.filter((r) => [r[1], r[2], ciByRow.get(r[0])?.[1]].some((v) => String(v || "").trim()));
 
     await mongoose.connect(process.env.MONGO_URI, target ? { dbName: target } : {});
     const db = mongoose.connection.db;

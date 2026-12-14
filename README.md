@@ -45,7 +45,7 @@ environment variables are set:
 - `GOOGLE_SERVICE_ACCOUNT_KEY`: the whole JSON key file of a service account, from { to }
 
 Setup: in Google Cloud, turn on the Google Calendar API, create a service account (no roles needed) and a JSON key
-for it. In Google Calendar, create a calendar and share it with the service account's email with "Make changes to
-events". Set the variables on Vercel (Production only), redeploy, then press "Update now" in Settings.
+for it. In Google Calendar, create a calendar and share it with the service account's email with "Make changes and see
+all event details". Set the variables on Vercel (Production only), redeploy, then press "Update now" in Settings.
 
 Don't set them for local development: the test copy would overwrite the office's calendar.

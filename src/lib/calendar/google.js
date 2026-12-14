@@ -86,7 +86,7 @@ async function request(method, path, { query, body } = {}) {
     if (res.status === 401) token = null;
     if (res.status === 429 || RATE_REASONS.includes(reason)) throw new CalendarError("Google asked for a pause. The rest follows on the next run.", { status: res.status, rateLimited: true });
     if (reason === "accessNotConfigured") throw new CalendarError("The Google Calendar API is not turned on in the Google Cloud project.", { status: res.status });
-    if (res.status === 403) throw new CalendarError(`The calendar must be shared with ${serviceAccountEmail()} with "Make changes to events".`, { status: res.status });
+    if (res.status === 403) throw new CalendarError(`The calendar must be shared with ${serviceAccountEmail()} with "Make changes and see all event details".`, { status: res.status });
     throw new CalendarError(data.error?.message || `Google Calendar answered ${res.status}.`, { status: res.status });
 }
 

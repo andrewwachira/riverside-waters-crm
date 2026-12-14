@@ -14,7 +14,8 @@ import { calendarConfigured, deleteEvent, listEvents, putEvent } from "./google"
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DAYS_BACK = 31, DAYS_AHEAD = 366; // older events stay in Google as they are
 const VISIT_MINUTES = 60;               // visits have no end time in the app
-const WORKERS = 4, MAX_ERRORS = 5;
+const WORKERS = 2, MAX_ERRORS = 5;     // more at once only makes Google ask for a pause sooner
+const FIRST_PAUSE_MS = 1000, LONGEST_PAUSE_MS = 8000;
 const GREEN = "10", BLUE = "9";         // Google's event colours
 const OWN = { app: "riverside-cms" };   // marks the events this app made
 
@@ -113,22 +114,34 @@ export async function syncCalendar({ budgetMs }) {
             ...there.filter((e) => !wanted.has(e.id) && startDay(e) >= from).map((e) => () => deleteEvent(e.id)),
             ...[...wanted.values()].filter((e) => !existing.has(e.id) || !upToDate(existing.get(e.id), e)).map((e) => () => putEvent(e, existing.has(e.id))),
         ];
-        let next = 0, errors = 0, paused = false;
+        // When Google asks for a pause everyone waits, twice as long each time in a row, and the event is sent again
+        const count = jobs.length;
+        let errors = 0, paused = false, pauseMs = FIRST_PAUSE_MS, resumeAt = 0;
         const worker = async () => {
-            while (next < jobs.length && !paused && errors < MAX_ERRORS && Date.now() < deadline) {
-                const job = jobs[next++];
+            while (jobs.length && !paused && errors < MAX_ERRORS && Date.now() < deadline) {
+                if (Date.now() < resumeAt) {
+                    if (resumeAt >= deadline) { paused = true; return; }
+                    await new Promise((resolve) => setTimeout(resolve, resumeAt - Date.now()));
+                    continue;
+                }
+                const job = jobs.shift(), startedAt = Date.now();
                 try {
                     await job();
                     result.changed++;
+                    if (startedAt >= resumeAt) pauseMs = FIRST_PAUSE_MS;
                 } catch (error) {
-                    result.error = error.message;
-                    if (error.rateLimited) paused = true; else errors++;
+                    if (!error.rateLimited) { result.error = error.message; errors++; continue; }
+                    jobs.unshift(job);
+                    // Both workers can be refused by the same limit: that counts as one pause
+                    if (startedAt >= resumeAt) {
+                        resumeAt = Date.now() + pauseMs;
+                        pauseMs = Math.min(pauseMs * 2, LONGEST_PAUSE_MS);
+                    }
                 }
             }
         };
         await Promise.all(Array.from({ length: WORKERS }, worker));
-        result.left = jobs.length - result.changed;
-        if (paused && !errors) result.error = null; // a pause is normal while the calendar is first filled
+        result.left = count - result.changed;
         result.paused = paused;
     } catch (error) {
         console.error("Google Calendar sync failed:", error);

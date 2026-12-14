@@ -23,13 +23,16 @@ export default function GoogleCalendar({ index = 0 }) {
     const update = async () => {
         setLeft("");
         try {
-            let run;
+            // A first fill takes several runs: Google only accepts so many events at a time. Two runs in a row
+            // that got nothing through mean it wants a longer rest, which the hourly run gives it.
+            let run, stuck = 0;
             do {
                 run = await ask("POST");
                 setLeft(run.left);
-            } while (!run.error && !run.paused && run.left > 0 && run.changed > 0);
+                stuck = run.changed ? 0 : stuck + 1;
+            } while (!run.error && run.left > 0 && stuck < 2);
             if (run.error) toast.error(run.error);
-            else if (run.left) toast.success("Google asked for a pause. The rest follows within the hour.");
+            else if (run.left) toast.success(`${run.left} events are still to come. Google asked for a pause, so they follow with the hourly updates.`, { duration: 10000 });
             else toast.success("Google Calendar is up to date");
         } catch (error) {
             toast.error(error.message);
