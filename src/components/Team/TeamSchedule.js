@@ -12,11 +12,12 @@ import { Icon, Panel } from "@/components/ui";
 import { dayKey, formatKey } from "@/lib/utils/schedule";
 import { formatTime } from "@/lib/utils/visits";
 
+// Each tab runs from today to its last day, so a longer tab includes the shorter ones
 const RANGES = [
-    { id: "today", label: "Today", days: 1, empty: "today" },
-    { id: "3days", label: "3 days", days: 3, empty: "in the next 3 days" },
-    { id: "week", label: "Week", days: 7, empty: "this week" },
-    { id: "month", label: "Month", days: 31, empty: "in the next month" },
+    { id: "today", label: "Today", short: "Today", days: 1 },
+    { id: "3days", label: "Next 3 days", short: "3 days", days: 3 },
+    { id: "week", label: "Next 7 days", short: "7 days", days: 7 },
+    { id: "month", label: "Next 30 days", short: "30 days", days: 30 },
 ];
 
 const tabClass = (on) => `rounded-lg px-2 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4 ${on ? "bg-primary text-white" : "hover:text-primary"}`;
@@ -181,6 +182,10 @@ export default function TeamSchedule({ data }) {
         for (const v of visits.filter((x) => x.day < last)) map.set(v.day, [...(map.get(v.day) || []), v]);
         return [...map.entries()];
     }, [visits, today, shown]);
+    const lastDay = addDays(today, shown.days - 1);
+    const upTo = shown.days === 1 ? "today" : `up to ${formatKey(lastDay, { weekday: "long", day: "numeric", month: "short" })}`;
+    const later = visits.filter((v) => v.day > lastDay);
+    const wider = RANGES.find((r) => r.days > shown.days && later.some((v) => v.day < addDays(today, r.days)));
 
     return (
         <>
@@ -194,7 +199,7 @@ export default function TeamSchedule({ data }) {
                 <div role="tablist" aria-label="Show visits for" className="mb-5 grid grid-cols-4 rounded-xl border border-stroke bg-white p-1 sm:inline-grid">
                     {RANGES.map((r) => (
                         <button key={r.id} type="button" role="tab" aria-selected={range === r.id} onClick={() => setRange(r.id)} className={tabClass(range === r.id)}>
-                            {r.label}{counts[r.id] > 0 && <span className={`ml-1.5 text-xs ${range === r.id ? "text-white/80" : ""}`}>{counts[r.id]}</span>}
+                            <span className="sm:hidden">{r.short}</span><span className="hidden sm:inline">{r.label}</span>{counts[r.id] > 0 && <span className={`ml-1.5 text-xs ${range === r.id ? "text-white/80" : ""}`}>{counts[r.id]}</span>}
                         </button>
                     ))}
                 </div>
@@ -206,7 +211,7 @@ export default function TeamSchedule({ data }) {
                 )}
 
                 {!data.error && days.length === 0 && (
-                    <Panel icon="calendar" title={`No visits ${shown.empty}`} subtitle="The office adds your visits here when they book them." />
+                    <Panel icon="calendar" title={`No visits ${upTo}`} subtitle="The office adds your visits here when they book them." />
                 )}
 
                 <div className="space-y-5">
@@ -221,6 +226,15 @@ export default function TeamSchedule({ data }) {
                         );
                     })}
                 </div>
+
+                {!data.error && (
+                    <p className="mt-5 text-center text-sm">
+                        {days.length > 0 && <>Nothing else booked {upTo}. </>}
+                        {later.length > 0 && (wider
+                            ? <button type="button" onClick={() => setRange(wider.id)} className="font-medium text-primary hover:underline">{later.length} more after that: see {wider.label.toLowerCase()}</button>
+                            : <>{later.length} more booked after that.</>)}
+                    </p>
+                )}
             </main>
         </>
     );

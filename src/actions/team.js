@@ -123,7 +123,7 @@ export async function signOutTechnician() {
 }
 
 /**
- * The signed-in technician's visits from today to 31 days ahead (cancelled ones left out), with only what
+ * The signed-in technician's visits from today to 30 days ahead (cancelled ones left out), with only what
  * they need on site. { status, name, today, visits: [...] }
  */
 const LATE_DAYS = 3; // earlier visits still not marked done are shown for this many days
@@ -175,7 +175,7 @@ export async function getMyVisits() {
         if (!tech) return { status: 401, error: "Please sign in again." };
         const today = todayKey();
         const end = new Date(`${today}T12:00:00Z`);
-        end.setUTCDate(end.getUTCDate() + 31);
+        end.setUTCDate(end.getUTCDate() + 29); // the longest tab: today and the next 29 days
         // From today on, plus the last few days' visits nobody has marked done yet
         const visits = await findVisits({ team: tech._id, $or: [
             { status: { $ne: "Cancelled" }, day: { $gte: today, $lte: end.toISOString().slice(0, 10) } },
