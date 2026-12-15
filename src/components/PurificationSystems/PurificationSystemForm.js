@@ -25,6 +25,7 @@ export default function PurificationSystemForm({ clientId, systemId }) {
             setForm(s ? {
                 systemTypeId: s.systemTypeId,
                 county: s.county,
+                area: s.area,
                 residence: s.residence,
                 dateOfInstallation: s.dateOfInstallation,
                 contactKind: s.onsiteContact.kind,
@@ -34,7 +35,7 @@ export default function PurificationSystemForm({ clientId, systemId }) {
                 ...EMPTY_SYSTEM,
                 // A first system usually sits where the client lives; later ones are elsewhere
                 systemTypeId: res.types.length === 1 ? res.types[0]._id : "",
-                county: res.otherSystems ? "" : res.client.county,
+                county: res.otherSystems ? "Nairobi" : res.client.county || "Nairobi",
                 residence: res.otherSystems ? "" : res.client.residence,
             });
         })();

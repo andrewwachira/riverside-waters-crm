@@ -14,6 +14,7 @@ import { resolveOnsiteContact, systemLabel } from '@/lib/utils/purificationSyste
 import ReminderTable from '@/components/Reminders/ReminderTable';
 import { findVisits } from '@/lib/visits/server';
 import { fileUrl } from '@/lib/utils/fileUrl';
+import { placeOf } from '@/lib/utils/areas';
 import { formatTime } from '@/lib/utils/visits';
 import { formatKey } from '@/lib/utils/schedule';
 import { VisitStatus } from '@/components/Scheduler/VisitCard';
@@ -147,6 +148,8 @@ async function ClientPage({ params, searchParams }) {
       overdue: s.isActive === false ? 0 : overdueIn(tiles),
       typeName: s.systemTypeId?.name || null,
       label: systemLabel({ typeName: s.systemTypeId?.name, residence: s.residence, county: s.county }),
+      // Address, area and county, without repeating an area the address already names
+      place: placeOf(s),
     };
   });
   const selected = view.find((s) => s.sid === searchParams?.system) || view.find((s) => s.isActive !== false) || view[0];
@@ -193,7 +196,7 @@ async function ClientPage({ params, searchParams }) {
                   <span className="inline-flex items-center gap-1.5"><Icon name="cube" className="h-4 w-4" />{view.length} purification systems</span>
                 ) : selected && (
                   <>
-                    <span className="inline-flex items-center gap-1.5"><Icon name="map" className="h-4 w-4" />{[selected.residence, selected.county].filter(Boolean).join(', ')}</span>
+                    <span className="inline-flex items-center gap-1.5"><Icon name="map" className="h-4 w-4" />{selected.place}</span>
                     <span className="inline-flex items-center gap-1.5"><Icon name="calendar" className="h-4 w-4" />Installed {fmt(selected.dateOfInstallation)}</span>
                   </>
                 )}
@@ -222,7 +225,7 @@ async function ClientPage({ params, searchParams }) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-black dark:text-white">{s.typeName || 'Type not set'}</p>
-                        <p className="truncate text-sm text-body dark:text-bodydark">{[s.residence, s.county].filter(Boolean).join(', ')}</p>
+                        <p className="truncate text-sm text-body dark:text-bodydark">{s.place}</p>
                       </div>
                       {inactive ? <StatusChip active={false} />
                         : s.overdue > 0 ? <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONES.danger.chip}`}>{s.overdue} overdue</span>
@@ -260,7 +263,7 @@ async function ClientPage({ params, searchParams }) {
                 action={<ActionLink href={`/dashboard/clients/${id}/systems/${selected.sid}/edit`} icon="pencil">Edit</ActionLink>}>
                 <div className="divide-y divide-stroke dark:divide-strokedark">
                   <DetailRow icon="cube" label="Type">{selected.typeName}</DetailRow>
-                  <DetailRow icon="map" label="Location">{[selected.residence, selected.county].filter(Boolean).join(', ')}</DetailRow>
+                  <DetailRow icon="map" label="Location">{selected.place}</DetailRow>
                   <DetailRow icon="calendar" label="Date of installation">{fmt(selected.dateOfInstallation, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</DetailRow>
                   <DetailRow icon="user" label={onsite.kind === 'other' ? 'Onsite contact' : `Onsite contact · ${onsite.label.toLowerCase()}`}>
                     {onsite.name ? <>{onsite.name}{onsite.phoneNumber && <span className="block text-xs font-normal text-body dark:text-bodydark">{onsite.phoneNumber}</span>}</> : null}

@@ -6,6 +6,7 @@ import "@/lib/db/models/SystemType";
 import "@/lib/db/models/Technician";
 import { reminderRecipient, labelOfSystem } from "@/lib/queue/reminders";
 import { todayKey } from "@/lib/utils/schedule";
+import { placeOf } from "@/lib/utils/areas";
 
 function serializeVisit(v) {
     const client = v.clientId, system = v.systemId;
@@ -16,7 +17,8 @@ function serializeVisit(v) {
         clientName: client ? `${(client.firstName || "").trim()} ${(client.lastName || "").trim()}`.trim() : "Deleted client",
         systemId: system ? String(system._id) : null,
         place: system ? labelOfSystem(system) : "",
-        address: system ? [system.residence, system.county].filter(Boolean).join(", ") : "",
+        address: system ? placeOf(system) : "",
+        area: system?.area || "",
         // The person the visit is arranged with: the system's onsite contact
         contactName: recipient && recipient.kind !== "primary" ? recipient.name : null,
         phoneNumber: recipient?.phoneNumber || "",

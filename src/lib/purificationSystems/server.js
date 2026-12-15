@@ -5,6 +5,7 @@ import SystemType from "@/lib/db/models/SystemType";
 import Filter from "@/lib/db/models/Filter";
 import { systemLabel } from "@/lib/utils/purificationSystems";
 import { normalizeKenyanPhone } from "@/lib/utils/phone";
+import { canonicalArea, canonicalCounty } from "@/lib/utils/areas";
 
 const isId = (id) => mongoose.Types.ObjectId.isValid(String(id ?? ""));
 const trim = (v) => String(v ?? "").trim().replace(/\s+/g, " ");
@@ -23,7 +24,7 @@ const sameDay = (stored, day) => stored && day && kenyanISODay(stored) === new D
 
 /**
  * Checks a purification system's form input.
- * input:    { systemTypeId, county, residence, dateOfInstallation, onsiteContact: { kind, name, phoneNumber } }
+ * input:    { systemTypeId, county, area, residence, dateOfInstallation, onsiteContact: { kind, name, phoneNumber } }
  * client:   { contactPerson } (to check a "secondary" onsite contact), or { secondaryName } for a client being created
  * existing: the system being edited, if any
  * Returns { fields, type } ready to save, or { error }.
@@ -34,10 +35,12 @@ export async function checkSystemInput(input = {}, { client, existing } = {}) {
     const keepsOwnType = existing && String(existing.systemTypeId) === String(input.systemTypeId);
     if (!type || (type.isActive === false && !keepsOwnType)) return { error: "That purification system type is no longer offered. Choose another." };
 
-    const county = trim(input.county);
+    const county = canonicalCounty(input.county);
+    const area = canonicalArea(county, input.area);
     const residence = trim(input.residence);
-    if (!county) return { error: "Enter the county where the purification system is installed." };
-    if (!residence) return { error: "Enter where the purification system is installed (estate, building, area...)." };
+    if (!county) return { error: "Choose the county where the purification system is installed." };
+    if (!area) return { error: "Choose or type the area where the purification system is installed." };
+    if (!residence) return { error: "Enter the address where the purification system is installed (road, estate, building...)." };
 
     const dateOfInstallation = toInstallDay(input.dateOfInstallation);
     if (!dateOfInstallation) return { error: "Enter the date the purification system was installed." };
@@ -58,7 +61,7 @@ export async function checkSystemInput(input = {}, { client, existing } = {}) {
         onsiteContact.phoneNumber = normalizeKenyanPhone(input.onsiteContact?.phoneNumber);
         if (!onsiteContact.phoneNumber) return { error: "Enter a valid Kenyan mobile number for the onsite contact, e.g. 0712 345 678." };
     }
-    return { type, fields: { systemTypeId: type._id, county, residence, dateOfInstallation, onsiteContact } };
+    return { type, fields: { systemTypeId: type._id, county, area, residence, dateOfInstallation, onsiteContact } };
 }
 
 /**
@@ -98,6 +101,7 @@ export const serializeSystemOption = (s) => ({
     label: labelOf(s),
     typeName: s.systemTypeId?.name || null,
     county: s.county || "",
+    area: s.area || "",
     residence: s.residence || "",
     dateOfInstallation: kenyanISODay(s.dateOfInstallation) || null, // YYYY-MM-DD
     isActive: s.isActive !== false,

@@ -8,6 +8,9 @@ const purificationSystemSchema = new mongoose.Schema(
         clientId: {type: mongoose.Schema.Types.ObjectId, ref: "Client", required: true},
         systemTypeId: {type: mongoose.Schema.Types.ObjectId, ref: "SystemType"}, // unknown for some older records
         county: {type: String, required: true, default: "Nairobi"},
+        // From the county's list of areas (lib/utils/areas), so systems close together can share a trip.
+        // Older systems get theirs when the office checks them; until then it is empty.
+        area: {type: String},
         residence: {type: String, required: true},
         dateOfInstallation: {type: Date, required: true},
         // Who to deal with at this location. Most clients are home owners, so it is the client's
@@ -32,6 +35,7 @@ const purificationSystemSchema = new mongoose.Schema(
 );
 
 purificationSystemSchema.index({ clientId: 1 });
+purificationSystemSchema.index({ area: 1 });
 
 const PurificationSystem = mongoose.models?.PurificationSystem || mongoose.model("PurificationSystem", purificationSystemSchema);
 export default PurificationSystem;

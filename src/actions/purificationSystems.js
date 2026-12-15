@@ -86,6 +86,7 @@ export const getPurificationSystemForm = async ({ clientId, systemId } = {}) => 
                 _id: String(system._id),
                 systemTypeId: system.systemTypeId ? String(system.systemTypeId) : "",
                 county: system.county || "",
+                area: system.area || "",
                 residence: system.residence || "",
                 dateOfInstallation: kenyanISODay(system.dateOfInstallation),
                 onsiteContact: {

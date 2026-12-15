@@ -6,6 +6,8 @@ import FilterByYear from '@/components/Layouts/FilterByYear';
 import ClientTable, { ClientTableSkeleton } from '@/components/Clients/ClientTable';
 import { Icon, ButtonLink, fadeUp } from '@/components/ui';
 import ClientSearch from '@/components/Clients/ClientSearch';
+import Link from 'next/link';
+import { countSystemsWithoutArea } from '@/actions/areas';
 
 // short: the label on phones, where the three tabs share one row
 const VIEWS = [
@@ -26,7 +28,11 @@ function Clients() {
   const [filterType,setFilterType] = useState(null);
   const [year,setYear] = useState(new Date().getFullYear());
   const [fbyClients,setFbyClients] = useState([]);
+  const [noArea,setNoArea] = useState(0);
   const view = filterType === "year" || filterType === "nofilters" ? filterType : "all";
+
+  // Purification systems still without an area (see /dashboard/clients/areas)
+  useEffect(()=>{ countSystemsWithoutArea().then((r)=>setNoArea(r?.count || 0)).catch(()=>{}); },[])
 
   // The dashboard's "No filter info" card links here with ?view=nofilters
   useEffect(()=>{
@@ -117,6 +123,14 @@ function Clients() {
           </div>
           <div className="shrink-0"><ButtonLink href="/dashboard/forms" icon="plus" variant="primary"><span className="hidden sm:inline">Add client</span><span className="sm:hidden">Add</span></ButtonLink></div>
         </div>
+
+        {noArea > 0 && (
+          <Link href="/dashboard/clients/areas" className="flex items-center gap-3 rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-black transition hover:border-primary/40 dark:text-white">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><Icon name="map" className="h-4 w-4" /></span>
+            <span className="min-w-0 flex-1"><span className="font-semibold">{noArea} purification system{noArea === 1 ? "" : "s"}</span> {noArea === 1 ? "has" : "have"} no area yet, so {noArea === 1 ? "it" : "they"} can&apos;t be grouped into trips.</span>
+            <span className="shrink-0 font-medium text-primary">Check areas →</span>
+          </Link>
+        )}
 
         {/* Toolbar: search + views */}
         {/* relative z-20: the search suggestions open over the list below */}

@@ -80,7 +80,7 @@ const counties =
 		},
 		{
 			county : "Kiambu",
-			area : ["Banana Town","Gatundu Town","Githunguri Town","Immaculate Heart Hopital","Juja Town","Kabati","Kamwangi Town","Kariranan Estate","Karuga Town","Kiambu Town","Kijabe Town","Kijabe Girls","Kikuyu Town","Kinoo","Kirigiti","Lari Boys","Limuru Girls","Limuru Town","MaryHill Girls","Matata Tea Factory","Mirithu Girls","Ndenderu","Ndumberi Town","Ruaka","Ruiru Town","St.Mary's Thigio","Thika Town","Thindigua Town"],
+			area : ["Banana Town","Cianda","Gachie","Gachororo","Gatuanyaga","Gatundu Town","Gitambaya","Gitaru","Githunguri Town","Ikinu","Immaculate Heart Hopital","Juja Farm","Juja Town","Kabati","Kahawa Sukari","Kahawa Wendani","Kalimoni","Kamakis","Kamandura","Kamwangi Town","Kanyariri","Karai","Kariranan Estate","Karuga Town","Kenyatta Road","Kiambaa","Kiambu Town","Kiganjo (Thika)","Kihara","Kihunguro","Kijabe Girls","Kijabe Town","Kikuyu Town","Kimbo","Kimende","Kinoo","Kirigiti","Landless","Lari Boys","Limuru Girls","Limuru Town","Lower Kabete","Makongeni","MaryHill Girls","Matangi","Matata Tea Factory","Membley","Mirithu Girls","Muchatha","Muguga","Mwihoko","Ndenderu","Ndumberi Town","Ngecha","Ngoingwa","Regen","Riabai","Rironi","Ruaka","Ruiru Town","Section 9","Sigona","St.Mary's Thigio","Tatu City","Thika Town","Thindigua Town","Thogoto","Tigoni","Ting'ang'a","Uplands","Wangige","Witeithie","Zambezi"],
 			value : "Kiambu",
 			index : 13
 		},
@@ -176,7 +176,7 @@ const counties =
 		},
 		{
 			county : "Nairobi",
-			area : ["BuruBuru","Chokaa","Dagoretti","Dandora","Donholm","Eastleigh","Embakasi","Gigiri","Githurai 44","Githurai 45","Highridge","Imara daima","Industrial Area","Jogoo road","Kabete","Kahawa","Karen","Kariobangi North","Kariobangi South","Kasarani","Kawangware","Kayole","Kibera","Kileleshwa","Kilimani","Komarock","Langata","Lavington","Madaraka","Makadara","Mathare","Muthaiga","Nairobi CBD","Nairobi west","Ngara","Ngong road","Ngumo","Pangani","Parklands","Roysambu","Ruai","Ruaraka","Runda","South B","South C","Umoja","Upper Hill","Utawala","Uthiru","Westlands"],
+			area : ["Adams Arcade","Baba Dogo","Bahati","Bomas","BuruBuru","California","Chokaa","Clay City","Dagoretti","Dandora","Donholm","Eastleigh","Embakasi","Embakasi Village","Fedha","Galleria","Garden Estate","Gigiri","Gikomba","Githurai 44","Githurai 45","Golf Course","Greenspan","Hamza","Harambee","Hardy","Highridge","Hunters","Hurlingham","Huruma","Imara daima","Industrial Area","Jacaranda","Jamhuri Park","Jericho","JKIA","Jogoo road","Kabete","Kabiria","Kahawa","Kahawa West","Kaloleni","Kangemi","Karen","Kariobangi","Kariobangi North","Kariobangi South","Kasarani","Kawangware","Kayole","Kiamaiko","Kibera","Kileleshwa","Kilimani","Kitisuru","Komarock","Korogocho","Kware","Kyuna","Langata","Lavington","Loresho","Lucky Summer","Lumumba Drive","Lunga Lunga","Madaraka","Makadara","Marurui","Masimba","Mathare","Mathare North","Matopeni","Mbotela","Mihango","Mirema","Mountain View","Mowlem","Muthaiga","Mutuini","Mwiki","Nairobi CBD","Nairobi west","Ngara","Ngong road","Ngumo","Njiru","Nyari","Nyayo Highrise","Otiende","Pangani","Parklands","Pipeline","Ridgeways","Riruta","Rosslyn","Roysambu","Ruai","Ruaraka","Runda","Ruthimitu","Saika","Satellite","Seasons","Shauri Moyo","South B","South C","Southlands","Soweto","Spring Valley","Sunton","Tassia","Tena","Thome","Uhuru Estate","Umoja","Upper Hill","Utalii","Utawala","Uthiru","Viwandani","Waithaka","Westgate","Westlands","Woodley","Zimmerman"],
 			value : "Nairobi",
 			index : 29
 		},
