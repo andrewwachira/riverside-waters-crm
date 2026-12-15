@@ -56,6 +56,12 @@ export default function VisitCard({ visit, onEdit, onChanged }) {
             </div>
             <p className="mt-2 flex items-start gap-1.5"><Icon name="users" className="mt-0.5 h-4 w-4 shrink-0" />{visit.team.length ? visit.team.map((t) => t.name).join(", ") : "Nobody chosen yet"}</p>
             {visit.notes && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-gray-2 p-2.5 dark:bg-meta-4">{visit.notes}</p>}
+            {visit.done && (
+                <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                    <p className="flex items-center gap-1.5 font-medium"><Icon name="check" className="h-4 w-4 shrink-0" />Marked done by {visit.done.by || "the office"}, {new Date(visit.done.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Nairobi" })}{visit.done.byTeam ? " (on their phone)" : ""}</p>
+                    {visit.done.note && <p className="mt-1 whitespace-pre-wrap break-words">{visit.done.note}</p>}
+                </div>
+            )}
             <p className={`mt-2 text-xs ${sms?.status === "Failed" ? "text-rose-600 dark:text-rose-400" : ""}`}>
                 {!sms ? "Client not texted" : sms.status === "Failed" ? `SMS not sent: ${sms.error}`
                     : otherTime ? `Client was texted the old time: ${shortDay(sms.day)} at ${formatTime(sms.time)}` : "Client texted"}

@@ -9,7 +9,7 @@ import { OFFICE_EMAIL, htmlToText, sendEmail } from "@/lib/utils/notificationSer
 
 const NOT_SIGNED_IN = { status: 401, error: "This operation is only possible if you are logged in as an admin" };
 const PER_PAGE = 25;
-const TYPES = ["Reminders", "PasswordReset", "Test"];
+const TYPES = ["Reminders", "PasswordReset", "TechnicianCode", "TeamSchedule", "Test"];
 
 async function signedInAdmin() {
     const user = (await auth())?.user;

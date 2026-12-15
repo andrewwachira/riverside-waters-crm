@@ -7,7 +7,7 @@ import { Panel } from "@/components/ui";
 const control = "rounded-xl border border-stroke bg-white px-3 py-2 text-sm text-black outline-none transition focus:border-primary dark:border-strokedark dark:bg-boxdark dark:text-white";
 const button = "rounded-xl border border-stroke px-4 py-2 text-sm font-medium transition hover:border-primary hover:text-primary disabled:opacity-50 dark:border-strokedark";
 const when = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Nairobi" });
-const TYPES = { Reminders: "Reminder summary", PasswordReset: "Password reset", Test: "Test" };
+const TYPES = { Reminders: "Reminder summary", PasswordReset: "Password reset", TechnicianCode: "Team sign-in code", TeamSchedule: "Team's visits for tomorrow", Test: "Test" };
 const OFFLINE = { error: "The server could not be reached. Check your connection and try again." };
 
 // Every email the app has sent, newest first: the office's reminder summaries and password resets

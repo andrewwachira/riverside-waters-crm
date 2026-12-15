@@ -9,6 +9,7 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { ReminderBadge } from "@/components/Reminders/ReminderTable";
 import { matchesSearchWord } from "@/lib/utils/phone";
 import { shortDay } from "@/lib/utils/visits";
+import { areaName } from "@/lib/utils/areas";
 import { PAST_DUE_TEMPLATE_KEY, renderTemplate, describeFilters, formatKenyanDate } from "@/lib/utils/messageTemplates";
 
 const BATCH = 5;           // must match the server's limit per call
@@ -40,6 +41,19 @@ const ago = (days) => {
 };
 
 const canText = (s) => s.phoneValid && s.waiting.length > 0;
+const GROUPING_KEY = "overdue-group-by"; // "list" | "area", remembered on this computer
+const segment = (on) => `rounded-lg px-3 py-1.5 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${on ? "bg-primary text-white" : "hover:text-primary"}`;
+
+/** The shown systems by area, the largest first; systems without an area last */
+function groupByArea(list) {
+    const groups = new Map();
+    for (const s of list) {
+        const key = s.area ? `${s.county}|${s.area}` : "";
+        if (!groups.has(key)) groups.set(key, { key, area: s.area ? areaName(s.area) : "No area yet", county: s.area ? s.county : "", systems: [] });
+        groups.get(key).systems.push(s);
+    }
+    return [...groups.values()].sort((a, b) => (!a.key) - (!b.key) || b.systems.length - a.systems.length || a.area.localeCompare(b.area));
+}
 // One text covers every system of a client with the same onsite contact
 const textKey = (s) => `${s.clientId}:${s.phoneNumber}`;
 
@@ -91,6 +105,10 @@ export default function Overdue({ onSent, onBook, version }) {
     const [texted, setTexted] = useState("all");
     const [limit, setLimit] = useState(PAGE);
     const [selected, setSelected] = useState(() => new Set());
+    const [grouping, setGrouping] = useState("list");
+    const [openAreas, setOpenAreas] = useState(() => new Set());
+    useEffect(() => { try { if (localStorage.getItem(GROUPING_KEY) === "area") setGrouping("area"); } catch {} }, []);
+    const chooseGrouping = (g) => { setGrouping(g); try { localStorage.setItem(GROUPING_KEY, g); } catch {} };
     const [confirming, setConfirming] = useState(false);
     const [progress, setProgress] = useState(null); // { done, total } while sending
     const [summary, setSummary] = useState(null);
@@ -128,10 +146,15 @@ export default function Overdue({ onSent, onBook, version }) {
         const words = search.trim().split(/\s+/).filter(Boolean);
         return (systems || []).filter((s) => {
             if (!PERIODS[period].test(s.filters[0].daysOverdue) || !TEXTED[texted].test(s, selected)) return false;
-            const text = [s.clientName, s.place, s.phoneNumber, s.recipientName, ...s.filters.map((f) => f.label)].join(" ");
+            const text = [s.clientName, s.place, s.area, s.county, s.phoneNumber, s.recipientName, ...s.filters.map((f) => f.label)].join(" ");
             return words.every((w) => matchesSearchWord(text, w));
         });
     }, [systems, search, period, texted, selected]);
+
+    const groups = useMemo(() => grouping === "area" ? groupByArea(shown) : [], [grouping, shown]);
+    const searching = search.trim() !== "";
+    const toggleArea = (key) => setOpenAreas((prev) => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
+    const tickArea = (list, on) => setSelected((prev) => { const next = new Set(prev); list.filter(canText).forEach((s) => (on ? next.add(s.filterId) : next.delete(s.filterId))); return next; });
 
     const chosen = (systems || []).filter((s) => selected.has(s.filterId));
     const texts = new Set(chosen.map(textKey)).size;
@@ -230,14 +253,18 @@ export default function Overdue({ onSent, onBook, version }) {
             {!systems ? (!error && <p className="p-6 text-center text-sm">Loading the overdue list...</p>)
                 : !systems.length ? <p className="p-6 text-center text-sm">Nothing is overdue.</p> : (
                     <>
-                        <div className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
-                            <input type="search" aria-label="Search the overdue list" placeholder="Search name, place or phone" value={search} onChange={change(setSearch)} className={`${control} col-span-2 w-full lg:col-span-1`} />
+                        <div className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+                            <input type="search" aria-label="Search the overdue list" placeholder="Search name, area or phone" value={search} onChange={change(setSearch)} className={`${control} col-span-2 w-full lg:col-span-1`} />
                             <select aria-label="When the filter expired" value={period} onChange={change(setPeriod)} className={`${control} min-w-0`}>
                                 {Object.entries(PERIODS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
                             </select>
                             <select aria-label="Whether the client was texted" value={texted} onChange={change(setTexted)} className={`${control} min-w-0`}>
                                 {Object.entries(TEXTED).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
                             </select>
+                            <div role="group" aria-label="Show as" className="col-span-2 flex rounded-xl border border-stroke bg-white p-1 dark:border-strokedark dark:bg-boxdark lg:col-span-1">
+                                <button type="button" aria-pressed={grouping === "list"} onClick={() => chooseGrouping("list")} className={`${segment(grouping === "list")} flex-1`}>List</button>
+                                <button type="button" aria-pressed={grouping === "area"} onClick={() => chooseGrouping("area")} className={`${segment(grouping === "area")} flex-1 whitespace-nowrap`}>By area</button>
+                            </div>
                         </div>
 
                         <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 text-sm sm:px-4">
@@ -248,12 +275,50 @@ export default function Overdue({ onSent, onBook, version }) {
                             <span aria-live="polite">{shown.length === systems.length ? plural(shown.length, "system") : `${shown.length} of ${systems.length} systems`}</span>
                         </div>
 
-                        {shown.length ? (
+                        {shown.length && grouping === "area" ? (
+                            <div className="mt-3 space-y-2">
+                                {groups.map((g) => {
+                                    const open = searching || openAreas.has(g.key);
+                                    const textable = g.systems.filter(canText);
+                                    const ticked = textable.filter((s) => selected.has(s.filterId)).length;
+                                    const booked = g.systems.filter((s) => s.visit).length;
+                                    return (
+                                        <section key={g.key || "none"} className="overflow-hidden rounded-xl border border-stroke dark:border-strokedark">
+                                            <div className={`flex items-center gap-3 px-3 py-3 sm:px-4 ${open ? "border-b border-stroke bg-gray-2/60 dark:border-strokedark dark:bg-meta-4/40" : ""}`}>
+                                                <input type="checkbox" aria-label={`Select everyone in ${g.area} who can be texted`} checked={textable.length > 0 && ticked === textable.length}
+                                                    ref={(el) => { if (el) el.indeterminate = ticked > 0 && ticked < textable.length; }}
+                                                    disabled={!textable.length || sending} onChange={(e) => tickArea(g.systems, e.target.checked)}
+                                                    className="h-5 w-5 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-40" />
+                                                <button type="button" onClick={() => toggleArea(g.key)} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                                                    <span className="min-w-0 flex-1">
+                                                        <span className="block font-medium text-black dark:text-white">{g.area}{g.county && <span className="font-normal text-body dark:text-bodydark">, {g.county}</span>}</span>
+                                                        <span className="block text-xs">{plural(g.systems.length, "system")}{textable.length !== g.systems.length ? `, ${textable.length} can be texted` : ""}{booked ? `, ${booked} booked` : ""}{ticked ? `, ${ticked} selected` : ""}</span>
+                                                    </span>
+                                                    <svg viewBox="0 0 20 20" fill="currentColor" className={`h-5 w-5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden><path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" /></svg>
+                                                </button>
+                                            </div>
+                                            {open && (
+                                                <>
+                                                    <ul className="divide-y divide-stroke dark:divide-strokedark">
+                                                        {g.systems.map((s) => <Row key={s.filterId} s={s} checked={selected.has(s.filterId)} disabled={sending} onToggle={() => toggle(s.filterId)} onBook={onBook} />)}
+                                                    </ul>
+                                                    {g.key && g.systems.length > 1 && (
+                                                        <div className="border-t border-stroke px-3 py-2.5 text-sm dark:border-strokedark sm:px-4">
+                                                            <button type="button" onClick={() => window.history.replaceState(null, "", "/dashboard/scheduler?tab=trips")} className="font-medium text-primary hover:underline">Plan a trip to {g.area}</button>
+                                                        </div>
+                                                    )}
+                                                </>
+                                            )}
+                                        </section>
+                                    );
+                                })}
+                            </div>
+                        ) : shown.length ? (
                             <ul className="mt-3 divide-y divide-stroke overflow-hidden rounded-xl border border-stroke dark:divide-strokedark dark:border-strokedark">
                                 {shown.slice(0, limit).map((s) => <Row key={s.filterId} s={s} checked={selected.has(s.filterId)} disabled={sending} onToggle={() => toggle(s.filterId)} onBook={onBook} />)}
                             </ul>
                         ) : <p className="mt-3 rounded-xl border border-dashed border-stroke p-6 text-center text-sm dark:border-strokedark">No overdue system matches.</p>}
-                        {shown.length > limit && (
+                        {grouping === "list" && shown.length > limit && (
                             <div className="mt-4 text-center"><button type="button" onClick={() => setLimit(limit + PAGE)} className={outlined}>Show {Math.min(PAGE, shown.length - limit)} more</button></div>
                         )}
                     </>

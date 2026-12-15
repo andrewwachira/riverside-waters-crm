@@ -83,7 +83,8 @@ export default function SignIn() {
 
   return (
     <AuthShell title="Sign in" subtitle="Use your admin account to continue."
-      footer={<>Need an admin account? <Link href="/accounts/signUp" className={linkClass}>Sign up</Link></>}>
+      footer={<>Need an admin account? <Link href="/accounts/signUp" className={linkClass}>Sign up</Link>
+        <span className="mt-2 block">On the visit team? <Link href="/team/sign-in" className={linkClass}>Team sign-in</Link> · <Link href="/team/join" className={linkClass}>Join the team</Link></span></>}>
       {error && <ErrorNotice>{error}</ErrorNotice>}
 
       <form onSubmit={handleSubmit(handleSignIn)} noValidate className="mt-6 space-y-5">

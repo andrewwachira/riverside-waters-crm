@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { processQueue } from '@/lib/queue/processQueue';
 import { syncCalendar } from '@/lib/calendar/sync';
+import { sendEveningEmails } from '@/lib/technicians/evening';
 
 export const dynamic = 'force-dynamic';
 // Allow Vercel to run this function for up to 60s (accepted on every plan)
@@ -31,11 +32,13 @@ export async function GET(req) {
     const startTime = Date.now();
     try {
         await db.connect();
+        // From 6 PM, the team's emails for tomorrow if the evening cron hasn't sent them (a few seconds at most)
+        const evening = await sendEveningEmails().catch((error) => ({ error: error.message }));
         const result = await processQueue({ budgetMs: MAX_EXECUTION_TIME });
         const elapsed = Date.now() - startTime;
         const calendar = elapsed < CALENDAR_BEFORE_MS ? await syncCalendar({ budgetMs: CALENDAR_UNTIL_MS - elapsed }) : { skipped: true };
         // Visible in the cron service's run history
-        return NextResponse.json({ success: true, ...result, calendar });
+        return NextResponse.json({ success: true, ...result, calendar, evening });
     } catch (error) {
         console.error('Error in queue processor:', error);
         return NextResponse.json({

@@ -1,5 +1,6 @@
 // The look shared by the account pages (sign in, forgot password, set a new password):
 // a brand panel on large screens, and the logo with one card beside it. No hooks.
+// The team pages (/team) use it too, with their own heading and highlights.
 import Image from "next/image";
 import Link from "next/link";
 import { Icon, fadeUp } from "@/components/ui";
@@ -10,7 +11,7 @@ const HIGHLIGHTS = [
   { icon: "chat", text: "SMS reminders before a filter expires" },
 ];
 
-export default function AuthShell({ title, subtitle, footer, children }) {
+export default function AuthShell({ title, subtitle, footer, children, heading = "Client Management System", highlights = HIGHLIGHTS }) {
   const brand = fadeUp(0), card = fadeUp(1);
   return (
     <main className="grid min-h-screen bg-whiten text-body lg:grid-cols-2">
@@ -18,9 +19,9 @@ export default function AuthShell({ title, subtitle, footer, children }) {
         <div className="absolute inset-0 bg-[url('/images/pattern2.png')] bg-cover" aria-hidden="true" />
         <div style={brand.style} className={`${brand.className} relative max-w-md`}>
           <p className="text-sm font-medium text-white/80">Riverside Water</p>
-          <p className="mt-2 text-4xl font-bold leading-tight">Client Management System</p>
+          <p className="mt-2 text-4xl font-bold leading-tight">{heading}</p>
           <ul className="mt-10 space-y-5">
-            {HIGHLIGHTS.map((h) => (
+            {highlights.map((h) => (
               <li key={h.text} className="flex items-center gap-4">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15"><Icon name={h.icon} /></span>
                 <span>{h.text}</span>

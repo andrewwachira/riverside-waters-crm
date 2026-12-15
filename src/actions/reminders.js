@@ -93,9 +93,11 @@ export const getOverdueSystems = async () => {
             include: (row) => clientsById.has(row.clientId) && row.clientActive && row.status !== "Replaced" && daysOverdue(row.dueDate) >= 1,
         });
 
+        const systemById = new Map([...systemsMap.values()].flat().map((s) => [String(s._id), s]));
         const byRecord = new Map();
         for (const row of rows) {
             if (!byRecord.has(row.filterId)) {
+                const sys = systemById.get(String(row.systemId));
                 byRecord.set(row.filterId, {
                     filterId: row.filterId,
                     clientId: row.clientId,
@@ -103,6 +105,8 @@ export const getOverdueSystems = async () => {
                     systemId: row.systemId,
                     systemLabel: row.systemLabel,
                     place: row.systemLabel || row.location,
+                    county: sys?.area ? sys.county || "" : "", // for grouping by area ("" = no area yet)
+                    area: sys?.area || "",
                     recipientName: row.recipientName,
                     smsName: clientVars({ firstName: row.recipientFirstName, lastName: row.recipientLastName }), // {firstName} etc. in the SMS
                     phoneNumber: row.phoneNumber,

@@ -147,7 +147,8 @@ export const setVisitStatus = async (id, status) => {
         if (!["Booked", "Done", "Cancelled"].includes(status)) return { status: 422, error: "Unknown status." };
         if (!isId(id)) return VISIT_NOT_FOUND;
         await db.connect();
-        if (!(await Visit.updateOne({ _id: id }, { $set: { status } })).matchedCount) return VISIT_NOT_FOUND;
+        const update = status === "Done" ? { $set: { status, done: { at: new Date(), by: admin.name || "the office" } } } : { $set: { status }, $unset: { done: 1 } };
+        if (!(await Visit.updateOne({ _id: id }, update)).matchedCount) return VISIT_NOT_FOUND;
         const [[visit]] = await Promise.all([findVisits({ _id: id }), syncVisit(id)]);
         await logActivity(admin, "CHANGE VISIT", `Marked the visit to ${visit.clientName} on ${shortDay(visit.day)} as ${status.toLowerCase()}`);
         return { status: 200 };
@@ -158,7 +159,7 @@ export const setVisitStatus = async (id, status) => {
 
 // ---------- the visit team ----------
 
-/** Everyone on the list, active first: { status: 200, team: [{ _id, name, phoneNumber, isActive }] } */
+/** Everyone on the list, active first: { status: 200, team: [{ _id, name, phoneNumber, email, isActive, canSignIn, lastSignInAt }] } */
 export const getVisitTeam = async () => {
     try {
         if (!(await signedInAdmin())) return { ...NOT_SIGNED_IN, team: [] };
@@ -166,7 +167,9 @@ export const getVisitTeam = async () => {
         const list = await Technician.find({}).lean();
         return {
             status: 200,
-            team: list.map((t) => ({ _id: String(t._id), name: t.name, phoneNumber: t.phoneNumber || "", isActive: t.isActive !== false }))
+            team: list.map((t) => ({ _id: String(t._id), name: t.name, phoneNumber: t.phoneNumber || "", email: t.email || "", isActive: t.isActive !== false, canSignIn: !!t.canSignIn, lastSignInAt: t.lastSignInAt ? t.lastSignInAt.toISOString() : null,
+                // asked on /team/join; "new" = not on the list before (not offered for visits until approved)
+                request: t.joinRequestedAt ? { at: t.joinRequestedAt.toISOString(), new: t.isActive === false && !t.archivedAt } : null }))
                 .sort((a, b) => (b.isActive - a.isActive) || a.name.localeCompare(b.name)),
         };
     } catch (error) {
@@ -175,7 +178,7 @@ export const getVisitTeam = async () => {
 };
 
 /** Adds a person, or changes one (`id`). Adding a name that was archived brings that person back. */
-export const saveTeamMember = async ({ id, name: rawName, phoneNumber } = {}) => {
+export const saveTeamMember = async ({ id, name: rawName, phoneNumber, email: rawEmail } = {}) => {
     try {
         const admin = await signedInAdmin();
         if (!admin) return NOT_SIGNED_IN;
@@ -184,23 +187,35 @@ export const saveTeamMember = async ({ id, name: rawName, phoneNumber } = {}) =>
         if (name.length > MAX_NAME) return { status: 422, error: `The name is too long (maximum ${MAX_NAME} characters).` };
         const phone = trim(phoneNumber) ? normalizeKenyanPhone(phoneNumber) : "";
         if (phone === null) return { status: 422, error: "Enter a valid Kenyan mobile number, e.g. 0712 345 678, or leave it empty." };
+        const email = trim(rawEmail).toLowerCase();
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { status: 422, error: "Enter a valid email address, or leave it empty." };
         if (id && !isId(id)) return PERSON_NOT_FOUND;
 
         await db.connect();
         const same = await Technician.findOne({ name, ...(id ? { _id: { $ne: id } } : {}) }).collation(CASE_INSENSITIVE).lean();
+        // A phone or email signs one person in, so two people can't share one
+        for (const [field, value, what] of [["phoneNumber", phone, "phone number"], ["email", email, "email"]]) {
+            const taken = value && await Technician.findOne({ [field]: value, ...(id ? { _id: { $ne: id } } : {}) }).select("name").lean();
+            if (taken) return { status: 409, error: `${taken.name} already has that ${what}.` };
+        }
         if (same && (id || same.isActive !== false)) return { status: 409, error: `${same.name} is already on the list${same.isActive === false ? " (archived)" : ""}.` };
 
         if (id) {
-            if (!await Technician.findByIdAndUpdate(id, { name, phoneNumber: phone })) return PERSON_NOT_FOUND;
+            const before = await Technician.findById(id).lean();
+            if (!before) return PERSON_NOT_FOUND;
+            // Changing the phone or email someone signs in with signs them out
+            const moved = (before.phoneNumber || "") !== phone || (before.email || "") !== email;
+            if (before.canSignIn && !phone && !email) return { status: 422, error: `${name} signs in with a phone or email: keep one, or turn off their sign-in first.` };
+            await Technician.updateOne({ _id: id }, { $set: { name, phoneNumber: phone, email }, ...(moved ? { $inc: { sessionVersion: 1 } } : {}) });
             await logActivity(admin, "CHANGE VISIT TEAM", `Changed ${name}'s details`);
             return { status: 200, id, name };
         }
         if (same) {
-            await Technician.updateOne({ _id: same._id }, { $set: { isActive: true, ...(phone ? { phoneNumber: phone } : {}) }, $unset: { archivedAt: 1 } });
+            await Technician.updateOne({ _id: same._id }, { $set: { isActive: true, ...(phone ? { phoneNumber: phone } : {}), ...(email ? { email } : {}) }, $unset: { archivedAt: 1 } });
             await logActivity(admin, "CHANGE VISIT TEAM", `Put ${same.name} back on the visit team`);
             return { status: 200, id: String(same._id), name: same.name };
         }
-        const person = await new Technician({ name, phoneNumber: phone }).save();
+        const person = await new Technician({ name, phoneNumber: phone, email }).save();
         await logActivity(admin, "CHANGE VISIT TEAM", `Added ${name} to the visit team`);
         return { status: 201, id: String(person._id), name };
     } catch (error) {
@@ -221,6 +236,61 @@ export const setTeamMemberArchived = async (id, archived) => {
             : { $set: { isActive: true }, $unset: { archivedAt: 1 } }).lean();
         if (!person) return PERSON_NOT_FOUND;
         await logActivity(admin, "CHANGE VISIT TEAM", archived ? `Took ${person.name} off the visit team` : `Put ${person.name} back on the visit team`);
+        return { status: 200 };
+    } catch (error) {
+        return { status: 500, error: error.message };
+    }
+};
+
+/** Lets a person sign in at /team to see their own visits, or stops them (they are signed out at once). */
+export const setTeamMemberSignIn = async (id, allowed) => {
+    try {
+        const admin = await signedInAdmin();
+        if (!admin) return NOT_SIGNED_IN;
+        if (!isId(id)) return PERSON_NOT_FOUND;
+        await db.connect();
+        const person = await Technician.findById(id).lean();
+        if (!person) return PERSON_NOT_FOUND;
+        if (allowed && !person.phoneNumber && !person.email) return { status: 422, error: `Add ${person.name}'s phone number first: the sign-in code is texted to it.` };
+        if (allowed && person.isActive === false) return { status: 422, error: `${person.name} is archived. Restore them first.` };
+        await Technician.updateOne({ _id: id }, allowed ? { $set: { canSignIn: true }, $unset: { joinRequestedAt: 1 } } : { $set: { canSignIn: false }, $inc: { sessionVersion: 1 } });
+        await logActivity(admin, "CHANGE VISIT TEAM", allowed ? `Let ${person.name} sign in to see their visits` : `Turned off ${person.name}'s sign-in`);
+        return { status: 200 };
+    } catch (error) {
+        return { status: 500, error: error.message };
+    }
+};
+
+/** Approves someone's request to join (on the list, sign-in on) or declines it (a new person's request is deleted). */
+export const answerJoinRequest = async (id, approve) => {
+    try {
+        const admin = await signedInAdmin();
+        if (!admin) return NOT_SIGNED_IN;
+        if (!isId(id)) return PERSON_NOT_FOUND;
+        await db.connect();
+        const person = await Technician.findById(id).lean();
+        if (!person?.joinRequestedAt) return { status: 404, error: "That request was already answered. Refresh the page." };
+        const isNew = person.isActive === false && !person.archivedAt;
+        if (approve) await Technician.updateOne({ _id: id }, { $set: { isActive: true, canSignIn: true }, $unset: { joinRequestedAt: 1, archivedAt: 1 } });
+        else if (isNew) await Technician.deleteOne({ _id: id });
+        else await Technician.updateOne({ _id: id }, { $unset: { joinRequestedAt: 1 } });
+        await logActivity(admin, "CHANGE VISIT TEAM", approve ? `Approved ${person.name}'s request to join; they can sign in` : `Declined ${person.name}'s request to join`);
+        return { status: 200 };
+    } catch (error) {
+        return { status: 500, error: error.message };
+    }
+};
+
+/** Signs a person out on every phone (e.g. a lost phone); they sign in again with a new code. */
+export const signOutTeamMember = async (id) => {
+    try {
+        const admin = await signedInAdmin();
+        if (!admin) return NOT_SIGNED_IN;
+        if (!isId(id)) return PERSON_NOT_FOUND;
+        await db.connect();
+        const person = await Technician.findByIdAndUpdate(id, { $inc: { sessionVersion: 1 } }).lean();
+        if (!person) return PERSON_NOT_FOUND;
+        await logActivity(admin, "CHANGE VISIT TEAM", `Signed ${person.name} out on every phone`);
         return { status: 200 };
     } catch (error) {
         return { status: 500, error: error.message };

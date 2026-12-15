@@ -27,6 +27,13 @@ const visitSchema = new mongoose.Schema(
             stop: {type: Number},
             of: {type: Number},
         },
+        // Who marked it done, and when; the team can leave a note for the office (e.g. "only the prefilters changed")
+        done: {
+            at: {type: Date},
+            by: {type: String},         // a name
+            technicianId: {type: mongoose.Schema.Types.ObjectId, ref: "Technician"}, // set when the team marked it
+            note: {type: String},
+        },
         bookedBy: {
             adminId: {type: mongoose.Schema.Types.ObjectId, ref: "User"},
             name: {type: String},

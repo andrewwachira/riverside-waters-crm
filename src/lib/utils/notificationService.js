@@ -162,7 +162,7 @@ async function logEmail(entry) {
  * timeoutMs: give up waiting after this long; the email may still go out, and the log is then corrected
  */
 async function sendEmail(email, subject, body, { type, sentBy, timeoutMs }) {
-    const entry = { to: email, subject, type, sentBy, ...(type === "PasswordReset" ? {} : { html: body }) };
+    const entry = { to: email, subject, type, sentBy, ...(["PasswordReset", "TechnicianCode"].includes(type) ? {} : { html: body }) }; // never keep a link or code that signs someone in
     if (process.env.SMS_DRY_RUN === "1") {
         console.log(`[SMS_DRY_RUN] email to ${email}: ${subject}`);
         await logEmail({ ...entry, status: "Sent" });
