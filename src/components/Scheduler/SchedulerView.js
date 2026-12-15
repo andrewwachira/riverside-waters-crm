@@ -8,6 +8,7 @@ import MonthCalendar from "./MonthCalendar";
 import DayList from "./DayList";
 import MonthReminders from "./MonthReminders";
 import Overdue from "./Overdue";
+import TripPlanner from "./TripPlanner";
 import VisitForm from "./VisitForm";
 
 const EMPTY = { rows: [], visits: [], booked: {} };
@@ -20,6 +21,7 @@ const Chevron = ({ d }) => <svg xmlns="http://www.w3.org/2000/svg" fill="none" v
 
 const TABS = [
     { id: "calendar", label: "Calendar", href: "/dashboard/scheduler" },
+    { id: "trips", label: "Trips", href: "/dashboard/scheduler?tab=trips" },
     { id: "overdue", label: "Overdue", href: "/dashboard/scheduler?tab=overdue" },
 ];
 const tabClass = (on) => `rounded-lg px-4 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${on ? "bg-primary text-white" : "hover:text-primary"}`;
@@ -29,9 +31,10 @@ const tabClass = (on) => `rounded-lg px-4 py-2 text-sm font-medium transition fo
 function SchedulerView() {
     // The tab is in the address, so the browser's Back button returns to it
     const params = useSearchParams();
-    const tab = params.get("tab") === "overdue" ? "overdue" : "calendar";
+    const tab = ["overdue", "trips"].includes(params.get("tab")) ? params.get("tab") : "calendar";
     const [overdueOpened, setOverdueOpened] = useState(false);
-    useEffect(() => { if (tab === "overdue") setOverdueOpened(true); }, [tab]);
+    const [tripsOpened, setTripsOpened] = useState(false);
+    useEffect(() => { if (tab === "overdue") setOverdueOpened(true); if (tab === "trips") setTripsOpened(true); }, [tab]);
 
     const today = todayKey();
     const thisYear = Number(today.slice(0, 4)), thisMonth = Number(today.slice(5, 7)) - 1;
@@ -144,7 +147,7 @@ function SchedulerView() {
                 <div className="min-w-0 flex-1 basis-60">
                     <h1 className="text-2xl font-bold text-black dark:text-white sm:text-3xl">Scheduler</h1>
                     <p className="text-sm text-body dark:text-bodydark" aria-live="polite">
-                        {tab === "overdue" ? "Clients to call or text about expired filters" : loading ? "Loading the month..." : error ? "The month could not be loaded"
+                        {tab === "overdue" ? "Clients to call or text about expired filters" : tab === "trips" ? "Visit neighbours on one day, to save time and transport" : loading ? "Loading the month..." : error ? "The month could not be loaded"
                             : !counts.systems ? `Nothing is due in ${MONTHS[shown.month]} ${shown.year}`
                                 : <>{counts.filters} filter{counts.filters === 1 ? "" : "s"} due in {counts.systems} system{counts.systems === 1 ? "" : "s"}{counts.late > 0 && <span className="text-rose-600 dark:text-rose-400">, {counts.late} past due</span>}</>}
                         {tab === "calendar" && !loading && visits.length > 0 && `, ${visits.length} site visit${visits.length === 1 ? "" : "s"}`}
@@ -192,6 +195,10 @@ function SchedulerView() {
             {/* Loaded when first opened, then kept: changing tab never loses the selection or stops a send */}
             <div role="tabpanel" id="panel-overdue" aria-labelledby="tab-overdue" className={tab === "overdue" ? "" : "hidden"}>
                 {overdueOpened && <Overdue version={visitsVersion} onBook={setBooking} onSent={() => { cache.current.clear(); load(shown, true); }} />}
+            </div>
+
+            <div role="tabpanel" id="panel-trips" aria-labelledby="tab-trips" className={tab === "trips" ? "" : "hidden"}>
+                {tripsOpened && <TripPlanner version={visitsVersion} onBooked={(day) => { visitSaved({ day }); window.history.replaceState(null, "", "/dashboard/scheduler"); }} />}
             </div>
 
             {booking && <VisitForm start={booking} onClose={closeBooking} onSaved={visitSaved} />}

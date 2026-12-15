@@ -3,6 +3,22 @@ import { formatKey } from "./schedule";
 
 export const VISIT_PURPOSES = ["Filter change", "Water test", "Repair", "Installation", "Other"];
 
+// Trips: several visits in one area on one day. A swap or installation takes 30-45 minutes and there are
+// two technicians, so a trip has at most 6 stops; any not finished are planned again on another trip.
+export const MAX_TRIP_STOPS = 6;
+export const STOP_MINUTES = [30, 45, 60, 75, 90];
+export const LATEST_STOP = "19:00";
+
+/** "09:00" + 45 minutes x 2 -> "10:30" */
+export function addMinutes(time, minutes) {
+    const [h, m] = String(time).split(":").map(Number);
+    const total = h * 60 + m + minutes;
+    return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** The time of each stop of a trip */
+export const stopTimes = (start, minutes, count) => Array.from({ length: count }, (_, i) => addMinutes(start, i * minutes));
+
 /** "14:30" -> "2:30 PM" */
 export function formatTime(time) {
     const [h, m] = String(time).split(":").map(Number);

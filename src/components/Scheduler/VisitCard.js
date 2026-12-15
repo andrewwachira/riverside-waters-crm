@@ -45,7 +45,8 @@ export default function VisitCard({ visit, onEdit, onChanged }) {
         <li className="py-4 text-sm">
             <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-black dark:text-white">{formatTime(visit.time)}, {visit.purpose.toLowerCase()}</p>
+                    <p className="font-semibold text-black dark:text-white">{formatTime(visit.time)}, {visit.purpose.toLowerCase()}
+                        {visit.trip && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-xs font-medium text-primary">Trip stop {visit.trip.stop} of {visit.trip.of}</span>}</p>
                     {visit.clientId
                         ? <Link href={`/dashboard/clients/${visit.clientId}${visit.systemId ? `?system=${visit.systemId}` : ""}`} className="font-medium text-black hover:text-primary dark:text-white">{visit.clientName}</Link>
                         : <p>{visit.clientName}</p>}

@@ -167,7 +167,7 @@ export default function VisitForm({ start, onClose, onSaved }) {
                     </fieldset>
 
                     <div>
-                        <label htmlFor="visit-notes" className={label}>Notes for the office <span className="font-normal text-body dark:text-bodydark">(optional)</span></label>
+                        <label htmlFor="visit-notes" className={label}>Notes for the team <span className="font-normal text-body dark:text-bodydark">(optional, the technicians see them)</span></label>
                         <textarea id="visit-notes" rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} className={input} />
                     </div>
 

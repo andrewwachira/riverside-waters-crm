@@ -30,6 +30,7 @@ function serializeVisit(v) {
         status: v.status,
         sms: v.sms?.status ? { status: v.sms.status, error: v.sms.error || "", day: v.sms.day, time: v.sms.time } : null,
         bookedBy: v.bookedBy?.name || "",
+        trip: v.trip?.id ? { id: String(v.trip.id), stop: v.trip.stop, of: v.trip.of } : null,
     };
 }
 

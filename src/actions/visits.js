@@ -17,7 +17,8 @@ import { reminderRecipient } from "@/lib/queue/reminders";
 import { clientVars, getSystemTemplateBody, sendAndLog } from "@/lib/utils/messaging";
 import { VISIT_TEMPLATE_KEY, renderTemplate } from "@/lib/utils/messageTemplates";
 import { normalizeKenyanPhone } from "@/lib/utils/phone";
-import { VISIT_PURPOSES, formatTime, isDay, isPast, isTime, shortDay, visitVars } from "@/lib/utils/visits";
+import { LATEST_STOP, MAX_TRIP_STOPS, STOP_MINUTES, VISIT_PURPOSES, formatTime, isDay, isPast, isTime, shortDay, stopTimes, visitVars } from "@/lib/utils/visits";
+import { todayKey } from "@/lib/utils/schedule";
 
 const NOT_SIGNED_IN = { status: 401, error: "This operation is only possible if you are logged in as an admin" };
 const VISIT_NOT_FOUND = { status: 404, error: "That visit no longer exists." };
@@ -221,6 +222,72 @@ export const setTeamMemberArchived = async (id, archived) => {
         if (!person) return PERSON_NOT_FOUND;
         await logActivity(admin, "CHANGE VISIT TEAM", archived ? `Took ${person.name} off the visit team` : `Put ${person.name} back on the visit team`);
         return { status: 200 };
+    } catch (error) {
+        return { status: 500, error: error.message };
+    }
+};
+
+// ---------- trips ----------
+
+/**
+ * Books several visits on one day as one trip (see the Scheduler's Trips tab). Stops are booked in the
+ * order given, `minutes` apart from `start`. `text`: text each client their time.
+ * input: { day, start: "09:00", minutes: 45, purpose, team: [ids], notes, text, stops: [systemId] }
+ * Returns { status: 201, tripId, day, booked: [{ clientName, time, sms? }] }
+ */
+export const bookTrip = async ({ day, start, minutes, purpose, team, notes, text, stops } = {}) => {
+    try {
+        const admin = await signedInAdmin();
+        if (!admin) return NOT_SIGNED_IN;
+        const ids = [...new Set((Array.isArray(stops) ? stops : []).map(String))];
+        if (!ids.length) return { status: 422, error: "Choose the systems to visit." };
+        if (ids.length > MAX_TRIP_STOPS) return { status: 422, error: `A trip has at most ${MAX_TRIP_STOPS} stops. Plan the rest on another trip.` };
+        if (!ids.every(isId)) return { status: 422, error: "One of the systems no longer exists. Refresh the page." };
+        if (!isDay(day)) return { status: 422, error: "Choose the day of the trip." };
+        if (!isTime(start)) return { status: 422, error: "Choose the time of the first stop." };
+        const gap = Number(minutes);
+        if (!STOP_MINUTES.includes(gap)) return { status: 422, error: "Choose how long each stop takes." };
+        const times = stopTimes(start, gap, ids.length);
+        if (times.some((t) => !isTime(t)) || times[times.length - 1] > LATEST_STOP) return { status: 422, error: `The last stop would be after ${formatTime(LATEST_STOP)}. Start earlier or take fewer stops.` };
+        if (!VISIT_PURPOSES.includes(purpose)) return { status: 422, error: "Choose what the trip is for." };
+        const cleanNotes = String(notes ?? "").trim();
+        if (cleanNotes.length > MAX_NOTES) return { status: 422, error: `The notes are too long (maximum ${MAX_NOTES} characters).` };
+        if (text && isPast(day, start)) return { status: 422, error: "That time has already passed, so the clients can't be texted about it." };
+
+        await db.connect();
+        const systems = await PurificationSystem.find({ _id: { $in: ids } }).populate("systemTypeId", "name").lean();
+        if (systems.length !== ids.length) return { status: 404, error: "One of the systems no longer exists. Refresh the page." };
+        const clients = new Map((await Client.find({ _id: { $in: systems.map((s) => s.clientId) } }).select("firstName lastName phoneNumber contactPerson").lean()).map((c) => [String(c._id), c]));
+        const ordered = ids.map((id) => systems.find((s) => String(s._id) === id));
+        if (ordered.some((s) => !clients.has(String(s.clientId)))) return { status: 404, error: "One of the clients no longer exists. Refresh the page." };
+        // Never two booked visits for one system: the office would not know which is real
+        const clash = await Visit.findOne({ systemId: { $in: ids }, status: "Booked", day: { $gte: todayKey() } }).select("systemId day").lean();
+        if (clash) {
+            const c = clients.get(String(ordered.find((s) => String(s._id) === String(clash.systemId)).clientId));
+            return { status: 409, error: `${clientVars(c).fullName} already has a visit booked on ${shortDay(clash.day)}. Take them off the trip or change that visit.` };
+        }
+
+        const teamIds = [...new Set((Array.isArray(team) ? team : []).filter(isId).map(String))];
+        const people = await Technician.find({ _id: { $in: teamIds } }).select("_id").lean();
+        const trip = { id: new mongoose.Types.ObjectId(), of: ordered.length };
+        const saved = await Visit.insertMany(ordered.map((s, i) => ({
+            clientId: s.clientId, systemId: s._id, day, time: times[i], purpose,
+            team: people.map((p) => p._id), notes: cleanNotes,
+            trip: { ...trip, stop: i + 1 },
+            bookedBy: { adminId: admin._id, name: admin.name },
+        })));
+
+        const booked = [];
+        for (const [i, visit] of saved.entries()) {
+            const system = ordered[i], client = clients.get(String(system.clientId));
+            const sms = text && normalizeKenyanPhone(reminderRecipient(system, client).phoneNumber)
+                ? await textClient({ visit: visit.toObject(), client, system, admin }) : undefined;
+            booked.push({ clientName: clientVars(client).fullName, time: times[i], sms });
+        }
+        // One at a time, so Google's limits are never reached by one trip
+        for (const visit of saved) await syncVisit(visit._id);
+        await logActivity(admin, "BOOK TRIP", `Booked a trip of ${saved.length} visit${saved.length === 1 ? "" : "s"} on ${shortDay(day)} from ${formatTime(start)}: ${booked.map((b) => b.clientName).join(", ")}`);
+        return { status: 201, tripId: String(trip.id), day, booked };
     } catch (error) {
         return { status: 500, error: error.message };
     }
