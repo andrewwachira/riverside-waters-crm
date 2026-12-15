@@ -13,6 +13,7 @@ import { sortRounds, latestRoundOf } from '@/lib/utils/filterRounds';
 import { resolveOnsiteContact, systemLabel } from '@/lib/utils/purificationSystems';
 import ReminderTable from '@/components/Reminders/ReminderTable';
 import { findVisits } from '@/lib/visits/server';
+import { fileUrl } from '@/lib/utils/fileUrl';
 import { formatTime } from '@/lib/utils/visits';
 import { formatKey } from '@/lib/utils/schedule';
 import { VisitStatus } from '@/components/Scheduler/VisitCard';
@@ -81,7 +82,9 @@ function DetailRow({ icon, label, children }) {
   );
 }
 
-function FileLink({ href }) {
+// Lab documents are linked through the app's own UploadThing address (see lib/utils/fileUrl)
+function FileLink({ href: stored }) {
+  const href = fileUrl(stored, process.env.UPLOADTHING_APP_ID);
   if (!href) return <span className="text-xs text-body dark:text-bodydark">No file</span>;
   return (
     <Link href={href} target="_blank" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">

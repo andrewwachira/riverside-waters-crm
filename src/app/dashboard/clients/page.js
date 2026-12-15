@@ -5,6 +5,7 @@ import ClientList from '@/components/Pagination/ClientListPagination';
 import FilterByYear from '@/components/Layouts/FilterByYear';
 import ClientTable, { ClientTableSkeleton } from '@/components/Clients/ClientTable';
 import { Icon, ButtonLink, fadeUp } from '@/components/ui';
+import ClientSearch from '@/components/Clients/ClientSearch';
 
 // short: the label on phones, where the three tabs share one row
 const VIEWS = [
@@ -118,19 +119,9 @@ function Clients() {
         </div>
 
         {/* Toolbar: search + views */}
-        <div style={toolbar.style} className={`${toolbar.className} flex flex-col gap-3 rounded-2xl border border-stroke bg-white p-4 shadow-default dark:border-strokedark dark:bg-boxdark lg:flex-row lg:items-center`}>
-          <form className="relative flex-1" onSubmit={(e)=>{ e.preventDefault(); if(searchTxt.trim()) searchFunc(searchTxt); }}>
-            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-body dark:text-bodydark">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className="h-5 w-5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg>
-            </span>
-            <input value={searchTxt} onChange={(e)=>setSearchTxt(e.target.value)} type='search' aria-label="Search clients"
-              placeholder='Name, phone or residence'
-              className={`${search ? 'pr-36' : 'pr-24'} w-full rounded-xl border border-stroke bg-gray-2/50 py-2.5 pl-11 text-sm text-black outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 dark:border-strokedark dark:bg-meta-4 dark:text-white dark:focus:bg-boxdark`} />
-            <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 gap-1">
-              {search && <button type='button' onClick={clearSearch} className='rounded-lg px-2.5 py-1.5 text-xs font-medium text-body transition hover:bg-gray-2 dark:hover:bg-meta-4'>Clear</button>}
-              <button type='submit' className='rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-white transition hover:bg-opacity-90'>Search</button>
-            </div>
-          </form>
+        {/* relative z-20: the search suggestions open over the list below */}
+        <div style={toolbar.style} className={`${toolbar.className} relative z-20 flex flex-col gap-3 rounded-2xl border border-stroke bg-white p-4 shadow-default dark:border-strokedark dark:bg-boxdark lg:flex-row lg:items-center`}>
+          <ClientSearch value={searchTxt} onChange={setSearchTxt} onSearch={searchFunc} onClear={clearSearch} searching={search} />
           <div role="tablist" aria-label="Client views" className="grid grid-cols-3 gap-1 rounded-xl bg-gray-2 p-1 dark:bg-meta-4 lg:flex">
             {VIEWS.map((v) => {
               const active = !search && view === v.id;

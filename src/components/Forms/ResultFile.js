@@ -3,6 +3,7 @@ import { useState } from "react";
 import toast from "react-hot-toast";
 import { Icon } from "@/components/ui";
 import { uploadFiles } from "@/lib/utils/uploadthing";
+import { uploadedUrl } from "@/lib/utils/fileUrl";
 
 const MAX_BYTES = 4 * 1024 * 1024; // the limit in api/uploadthing/core.js
 
@@ -22,8 +23,9 @@ export default function ResultFile({ name, file, onFile, onBusy }) {
     onBusy(true);
     try {
       const [uploaded] = await uploadFiles("imageUploader", { files: [chosen] });
-      if (!uploaded?.url) throw new Error("No address came back for the file");
-      onFile(uploaded.url);
+      const url = uploadedUrl(uploaded);
+      if (!url) throw new Error("No address came back for the file");
+      onFile(url);
       toast.success("File uploaded");
     } catch (error) {
       console.error("Upload failed:", error);

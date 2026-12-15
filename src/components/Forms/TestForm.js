@@ -9,6 +9,7 @@ import { UploadButton } from '@/lib/utils/uploadthing';
 import toast from 'react-hot-toast';
 import ClientSelect from '../FormElements/ClientSelect';
 import ResultFile from './ResultFile';
+import { uploadedUrl } from '@/lib/utils/fileUrl';
 import useFormLink from '@/hooks/useFormLink';
 
 function TestForm() {
@@ -131,7 +132,7 @@ function TestForm() {
                             className="block ut-allowed-content:float-right w-full border-[1.5px] border-stroke bg-transparent rounded p-1.5 text-sm text-slate-500 ut-button:mr-4 ut-button:py-2 ut-button:px-4 ut-button:rounded-full ut-button:border-0 ut-button:text-sm ut-button:font-semibold ut-button:bg-violet-50 ut-button:text-violet-700 hover:ut-button:bg-violet-100" 
                             endpoint="imageUploader" 
                             onClientUploadComplete={(res) => {
-                                updateTestData('testFiles', id, res[0].url);
+                                updateTestData('testFiles', id, uploadedUrl(res[0]));
                                 toast.success("Upload Completed");
                             }}
                             onUploadError={(error) => {
