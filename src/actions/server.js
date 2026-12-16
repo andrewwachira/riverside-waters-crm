@@ -200,6 +200,50 @@ export const resetPassword = async (token, password) => {
     }
 }
 
+// From Profile → Change password: the signed-in admin proves who they are with their current password
+export const changePassword = async (currentPassword, newPassword) => {
+    try{
+        const sessionUser = (await auth())?.user;
+        if(!sessionUser?._id){
+            return {status:403, message:"Sign in again to change your password."};
+        }
+        if(typeof newPassword !== "string" || newPassword.length < 6){
+            return {status:422, field:"newPassword", message:"Use at least 6 characters."};
+        }
+        await db.connect();
+        const user = await User.findById(sessionUser._id);
+        if(!user){
+            return {status:403, message:"Sign in again to change your password."};
+        }
+        if(!bcryptjs.compareSync(String(currentPassword ?? ""), user.password)){
+            return {status:400, field:"currentPassword", message:"That isn't your current password."};
+        }
+        if(bcryptjs.compareSync(newPassword, user.password)){
+            return {status:422, field:"newPassword", message:"The new password is the same as the current one."};
+        }
+
+        user.password = bcryptjs.hashSync(newPassword);
+        user.resetTokenHash = undefined;      // an old reset link must not undo this
+        user.resetTokenExpires = undefined;
+        await user.save({validateModifiedOnly:true});
+
+        await new AdminActivity({
+            name:"PASSWORD CHANGED",
+            activity:{
+                admin:user.name,
+                adminId:user._id,
+                action:`Changed the password for ${user.email} from their profile`
+            },
+            date:Date.now()
+        }).save();
+
+        return {status:200, message:"Your password has been changed."};
+    }catch(error){
+        console.error("changePassword failed:", error);
+        return {status:500, message:"Something went wrong while changing your password. Please try again."};
+    }
+}
+
 // ---------- shared client helpers ----------
 
 const NOT_SIGNED_IN_MSG = "This operation is only possible if you are logged in as an admin";
