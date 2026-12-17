@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { useForm } from 'react-hook-form';
 import { useEffect,useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import avatar from "../../../../../public/images/avatar.png";
 import {UploadDropzone} from "@/lib/utils/uploadthing";
 import { editUserProfile,changeProfilePic } from '@/actions/server';
@@ -14,6 +15,7 @@ import { normalizeKenyanPhone, validateKenyanPhone } from '@/lib/utils/phone';
 function EditProfile() {
   const {register,handleSubmit,formState:{errors}, setValue} = useForm();
   const router = useRouter();
+  const { update } = useSession(); // refreshes the name and photo in the header after a save
   const [image,setImage] =  useState();
   const [email,setEmail] =  useState();
   const [loading,setLoading] =  useState(false);
@@ -42,6 +44,7 @@ function EditProfile() {
     const res = await editUserProfile(name,phoneNumber,bio,email);
     if(res.status === 200){
       toast.success("Your info has been updated successfully");
+      await update({ refresh: true }); // any value: it makes the server rebuild the session from the database
       router.push("/dashboard/profile");
       setTrigger(true);
     }else{
@@ -57,6 +60,7 @@ function EditProfile() {
       if (res.status === 201){
          toast.success("Profile Picture updated successfully");
          window.localStorage.removeItem("image-url");
+         await update({ refresh: true }); // any value: it makes the server rebuild the session from the database
          setTrigger(true);
       }
       else toast.error(res.error);

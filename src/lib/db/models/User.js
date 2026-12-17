@@ -15,6 +15,8 @@ const userSchema = new mongoose.Schema(
         // Password reset: only a SHA-256 hash of the emailed token is stored
         resetTokenHash:{type:String},
         resetTokenExpires:{type:Date},
+        // Sessions that began before this are ended (see the jwt callback in src/auth)
+        passwordChangedAt:{type:Date},
     },
     {
         timestamps:true

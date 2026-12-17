@@ -20,7 +20,8 @@ const DropdownUser = () => {
       .then(async (res) => {
         if(!res.ok) return; // server trouble: stay on the page
         const current = await res.json(); // null (or no user) when signed out
-        if(!cancelled && !current?.user) router.push("/");
+        // Signed out elsewhere, or the password was changed on another device
+        if(!cancelled && !current?.user) router.push("/accounts/signIn?error=SessionEnded");
       })
       .catch(() => {}); // network error: stay on the page
     return () => { cancelled = true; };

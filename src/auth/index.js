@@ -35,7 +35,27 @@ function sessionFieldsFor(user){
         isAuthenticated: user.isAuthenticated,
         createdAt: user.createdAt,
         phoneNumber: CryptoJS.AES.encrypt(JSON.stringify(user.phoneNumber),process.env.AUTH_SECRET).toString(),
+        pwAt: user.passwordChangedAt ? new Date(user.passwordChangedAt).getTime() : 0,
     };
+}
+
+// How often a session is compared with the admin's database record. Between checks the signed
+// cookie is trusted as it is; a check also happens straight away when the browser asks for an update.
+const RECHECK_MS = 2 * 60 * 1000;
+
+// Copy the fields the app reads from the session onto the token
+function putOnToken(token, fields){
+    token._id = fields._id;
+    token.name = fields.name;
+    token.email = fields.email;
+    token.image = fields.image;
+    token.isSuperAdmin = fields.isSuperAdmin;
+    token.isAuthenticated = fields.isAuthenticated;
+    token.phoneNumber = fields.phoneNumber;
+    token.createdAt = fields.createdAt;
+    token.pwAt = fields.pwAt;
+    token.checkedAt = Date.now();
+    return token;
 }
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
@@ -72,22 +92,35 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return googleError("GoogleFailed");
       }
     },
-    async jwt({token,user,account}){
+    async jwt({token,user,account,trigger}){
         if(account?.provider === "google"){
             // `user` is Google's profile here, so load the admin's database record instead
             await db.connect();
             const dbUser = await User.findOne({email:normalizeEmail(token.email)});
-            if(dbUser) user = sessionFieldsFor(dbUser);
+            user = dbUser ? sessionFieldsFor(dbUser) : null;
         }
-        if(user?._id) token._id = user._id;
-        if(user?.isSuperAdmin !== undefined) token.isSuperAdmin = user.isSuperAdmin;
-        if(user?.isAuthenticated !== undefined) token.isAuthenticated = user.isAuthenticated;
-        if(user?.image) token.image = user.image;
-        if(user?.phoneNumber) token.phoneNumber = user.phoneNumber;
-        if(user?.email) token.email = user.email;
-        if(user?.name) token.name = user.name;
-        if(user?.createdAt) token.createdAt = user.createdAt;
-        return token;
+        if(user?._id) return putOnToken(token, user); // just signed in
+
+        // An existing session: every few minutes (or when the browser asks for an update after
+        // the admin edits their profile) compare it with the database. Nothing the browser sends
+        // is copied onto the token; the database is the only source.
+        if(!token?._id) return null;
+        const due = trigger === "update" || !token.checkedAt || Date.now() - token.checkedAt > RECHECK_MS;
+        if(!due) return token;
+        try {
+            await db.connect();
+            const dbUser = await User.findById(token._id);
+            if(!dbUser) return null; // the admin was removed: end the session
+            const fields = sessionFieldsFor(dbUser);
+            // The password was changed (from the profile or by an emailed reset link) after this
+            // session began: end it. The device that made the change is given a new session.
+            if(fields.pwAt > (token.pwAt || 0)) return null;
+            return putOnToken(token, fields);
+        } catch (error) {
+            // Database unreachable: keep the session as it is and try again on the next request
+            console.error("Session check failed:", error.message);
+            return token;
+        }
     },
     async session({token,session}){
         if(token?._id) session.user._id = token._id;

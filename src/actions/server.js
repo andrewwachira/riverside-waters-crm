@@ -179,6 +179,7 @@ export const resetPassword = async (token, password) => {
         }
 
         user.password = bcryptjs.hashSync(password);
+        user.passwordChangedAt = new Date();  // ends every session that was signed in before
         user.resetTokenHash = undefined;      // the link works only once
         user.resetTokenExpires = undefined;
         await user.save({validateModifiedOnly:true});
@@ -223,9 +224,20 @@ export const changePassword = async (currentPassword, newPassword) => {
         }
 
         user.password = bcryptjs.hashSync(newPassword);
+        user.passwordChangedAt = new Date();  // ends every other signed-in session (see src/auth)
         user.resetTokenHash = undefined;      // an old reset link must not undo this
         user.resetTokenExpires = undefined;
         await user.save({validateModifiedOnly:true});
+
+        // This device's session began before the change too, so sign it in again with the new
+        // password: it gets a fresh session and stays signed in, while the others are ended.
+        let staySignedIn = true;
+        try {
+            await signIn("credentials",{email:user.email, password:newPassword, redirect:false});
+        } catch (error) {
+            console.error("changePassword: fresh session failed:", error.message);
+            staySignedIn = false;
+        }
 
         await new AdminActivity({
             name:"PASSWORD CHANGED",
@@ -237,7 +249,9 @@ export const changePassword = async (currentPassword, newPassword) => {
             date:Date.now()
         }).save();
 
-        return {status:200, message:"Your password has been changed."};
+        return {status:200, staySignedIn, message: staySignedIn
+            ? "Your password has been changed. Other devices have been signed out."
+            : "Your password has been changed. Please sign in again with the new password."};
     }catch(error){
         console.error("changePassword failed:", error);
         return {status:500, message:"Something went wrong while changing your password. Please try again."};

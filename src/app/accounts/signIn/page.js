@@ -13,6 +13,8 @@ const GOOGLE_ERRORS = {
   GoogleNoEmail: "Google did not share a verified email address for this account.",
   GoogleFailed: "Google sign-in failed. Please try again.",
   AccessDenied: "Access denied.",
+  // Not a Google error: set by the dashboard header when the session was ended elsewhere
+  SessionEnded: "You were signed out. If your password was changed, sign in with the new one.",
 };
 
 // The dashboard page the middleware sent us from (only same-site dashboard paths)

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { signOut, useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import Breadcrumb from "@/components/Breadcrumbs/Breadcrumb";
@@ -32,6 +33,7 @@ function PasswordInput({ id, label, error, field, show, onToggle, autoComplete, 
 
 function ChangePassword() {
   const router = useRouter();
+  const { update } = useSession();
   const { register, handleSubmit, getValues, setError, formState: { errors } } = useForm();
   const [show, setShow] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -42,8 +44,14 @@ function ChangePassword() {
     try {
       const res = await changePassword(currentPassword, newPassword);
       if (res.status === 200) {
-        toast.success(res.message);
+        toast.success(res.message, { duration: 5000 });
+        if (!res.staySignedIn) {
+          await signOut({ callbackUrl: "/accounts/signIn" });
+          return;
+        }
+        await update(); // pick up this device's fresh session
         router.push("/dashboard/profile");
+        router.refresh();
         return;
       }
       if (res.field) setError(res.field, { message: res.message }, { shouldFocus: true });
